@@ -274,12 +274,15 @@ int GamePlayerContext::foodLevel() const {
     return hunger ? static_cast<int>(hunger->value) : 20;
 }
 
-bool GamePlayerContext::isCreative() const {
+static int playerGameType(sdk::LocalPlayer* player) {
     // ActorGameTypeComponent starts with the GameType: 0 survival, 1 creative, 2 adventure, 6 spectator
-    if (!player_) return false;
-    auto* type = static_cast<const int32_t*>(player_->entityContext().raw(componentHash("ActorGameTypeComponent")));
-    return type && *type == 1;
+    if (!player) return -1;
+    auto* type = static_cast<const int32_t*>(player->entityContext().raw(componentHash("ActorGameTypeComponent")));
+    return type ? *type : -1;
 }
+
+bool GamePlayerContext::isCreative() const { return playerGameType(player_) == 1; }
+bool GamePlayerContext::isAdventure() const { return playerGameType(player_) == 2; }
 
 bool GamePlayerContext::useHeldItem() {
     // a right click through the game's mouse queue: the game itself uses the item and tells the server
@@ -454,9 +457,9 @@ int GamePlayerContext::countItem(std::string_view name) const {
 bool GamePlayerContext::containerOpen() const { return player_ && player_->containerManager(); }
 bool GamePlayerContext::ownedContainerReady() const { return ownedContainer_ && player_ && player_->containerManager() == ownedContainer_; }
 bool GamePlayerContext::openContainerAt(BlockPos pos) {
-    if (!player_ || !region_ || isSneaking() || inventoryMovePending()) return false;
-    if (ownedContainerReady()) return true;
-    if (containerOpening_) return true;
+    if (!player_ || !region_ || isSneaking() || inventoryMovePending() || containerClosing_) return false;
+    if (ownedContainerReady()) return ownedContainerPos_ == pos;
+    if (containerOpening_) return containerOpening_->first == pos;
     if (containerOpen()) { transferError_ = "Close the current container before starting automatic storage"; return false; }
     auto world = WorldTracker::get().snapshot(); if (!world) return false;
     if (auto policy = world->protection(); policy && !policy->permitsModify(pos)) { transferError_ = "Container is in a protected area"; return false; }
@@ -488,7 +491,9 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
     containerOpening_ = std::pair{pos, tick_}; containerClosing_ = false; transferError_.clear();
     return true;
 }
-void GamePlayerContext::closeOwnedContainer() { containerClosing_ = true; }
+void GamePlayerContext::closeOwnedContainer() {
+    if (containerOpening_ || ownedContainerReady()) containerClosing_ = true;
+}
 std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
     std::vector<baritone::ContainerSlot> result;
     if (!player_ || !containerOpen()) return result;
@@ -620,7 +625,11 @@ void GamePlayerContext::advanceContainer() {
     }
     if (craft_) advanceCraft();
     if (containerOpening_) {
-        if (player_->containerManager()) { ownedContainer_ = player_->containerManager(); containerOpening_.reset(); }
+        if (player_->containerManager()) {
+            ownedContainer_ = player_->containerManager();
+            ownedContainerPos_ = containerOpening_->first;
+            containerOpening_.reset();
+        }
         else if (tick_ - containerOpening_->second > 100) { containerOpening_.reset(); transferError_ = "Container did not open"; }
     }
     if (transfer_) {
@@ -636,9 +645,13 @@ void GamePlayerContext::advanceContainer() {
             transfer_.reset();
         }
     }
-    if (containerClosing_ && !transfer_ && !craft_ && !repair_) {
+    if (ownedContainer_ && !ownedContainerReady()) {
+        ownedContainer_ = nullptr;
+        ownedContainerPos_.reset();
+    }
+    if (containerClosing_ && !containerOpening_ && !transfer_ && !craft_ && !repair_) {
         if (ownedContainer_ && player_->containerManager() == ownedContainer_) { player_->closeInventory(); inventoryClosedAt_ = tick_; }
-        ownedContainer_ = nullptr; containerOpening_.reset(); containerClosing_ = false;
+        ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerClosing_ = false;
     }
 }
 

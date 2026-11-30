@@ -9,6 +9,7 @@
 namespace baritone {
 
 void CustomGoalProcess::setGoal(GoalPtr goal) {
+    parkour_ = false;
     goal_ = goal;
     mostRecentGoal_ = goal;
     settledTicks_ = 0;
@@ -18,6 +19,19 @@ void CustomGoalProcess::setGoal(GoalPtr goal) {
     }
     if (state_ == State::None) state_ = State::GoalSet;
     if (state_ == State::Executing) state_ = State::PathRequested;
+}
+
+void CustomGoalProcess::parkourTo(GoalPtr goal) {
+    setGoal(std::move(goal));
+    parkour_ = true;
+    path();
+}
+
+void CustomGoalProcess::customizeContext(CalculationContext& context) {
+    if (parkour_) {
+        context.restrictTerrainChanges();
+        context.allowParkour = true;
+    }
 }
 
 void CustomGoalProcess::path() {

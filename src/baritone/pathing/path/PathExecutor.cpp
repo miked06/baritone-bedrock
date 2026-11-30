@@ -252,7 +252,7 @@ bool PathExecutor::onTick(ExecContext& ctx) {
 
     MovementStatus movementStatus = movement->update(ctx);
     if (movementStatus == MovementStatus::Unreachable || movementStatus == MovementStatus::Failed) {
-        if (movement->type() == MovementType::ParkourShulker)
+        if (movement->type() == MovementType::ParkourShulker || movement->type() == MovementType::ShulkerWall)
             failedShulkerClimb_ = std::pair{movement->src(), movement->dest()};
         cancel(std::format("movement {} -> {} is not possible", movement->src(), movement->dest()));
         return true;
@@ -270,6 +270,8 @@ bool PathExecutor::onTick(ExecContext& ctx) {
     output_.setInput(Input::Sprint, sprintNextTick_);
     ticksOnCurrent_++;
     if (ticksOnCurrent_ > currentMovementOriginalCostEstimate_ + Settings::get().movementTimeoutTicks) {
+        if (movement->type() == MovementType::ParkourShulker || movement->type() == MovementType::ShulkerWall)
+            failedShulkerClimb_ = std::pair{movement->src(), movement->dest()};
         cancel(std::format("movement is taking too long ({} ticks, {:.0f} expected)", ticksOnCurrent_,
                            currentMovementOriginalCostEstimate_));
         return true;

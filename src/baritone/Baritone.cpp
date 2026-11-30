@@ -142,12 +142,6 @@ void Baritone::tick(std::shared_ptr<const WorldSnapshot> world) {
     inventory_.tick();
     tickRestock();
     control_.preTick();  // processes may set controls_ directly (e.g. mining what's in reach)
-    std::function<void(CalculationContext&)> customizer;
-    if (Process* p = control_.mostRecentInControl()) {
-        customizer = [p](CalculationContext& c) { p->customizeContext(c); };
-        if (pathing_.liveContext()) customizer(*pathing_.liveContext());
-    }
-    pathing_.setContextCustomizer(std::move(customizer));
     pathing_.tickPath();
     if (pathing_.producedOutput()) controls_ = pathing_.output();
     control_.postTick();

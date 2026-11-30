@@ -10,6 +10,8 @@ public:
 
     void setGoal(GoalPtr goal);
     void path();
+    void parkourTo(GoalPtr goal);
+    void customizeContext(CalculationContext& context) override;
     void setGoalAndPath(GoalPtr goal) {
         setGoal(std::move(goal));
         path();
@@ -22,6 +24,7 @@ public:
     void onLostControl() override {
         state_ = State::None;
         goal_.reset();
+        parkour_ = false;
         retries_ = 0;
         settledTicks_ = 0;
     }
@@ -31,6 +34,7 @@ private:
     enum class State { None, GoalSet, PathRequested, Executing };
     State state_ = State::None;
     GoalPtr goal_, mostRecentGoal_;
+    bool parkour_ = false;
     int retries_ = 0;  // calculations failed in a row (retried with more time)
     int settledTicks_ = 0;
 };

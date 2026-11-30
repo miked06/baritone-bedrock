@@ -241,6 +241,7 @@ void InventoryBehavior::switchToBestToolFor(const BlockProps& block) {
 
 PlayerAbilities InventoryBehavior::abilities() {
     PlayerAbilities a;
+    a.adventure = player_.isAdventure();
     // a bucket of the main inventory counts: tick() brings it to the hotbar right away
     a.hasWaterBucket = hasWaterBucket() || (Settings::get().allowWaterBucketFall && waterBucketInInventory() >= 0);
     a.hasThrowaway = hasGenericThrowaway();

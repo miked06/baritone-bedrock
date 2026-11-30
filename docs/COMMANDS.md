@@ -29,6 +29,7 @@ You can also type a setting name directly: `#allowBreak false` is the same as `#
 | Command | Description |
 |---|---|
 | `#goto <x y z>` | Walk to a block. |
+| `#parkour <x y z>` | Reach a block using movement only. Baritone can open shulker boxes to jump on their lids. It will neither break nor place blocks along this route. |
 | `#goto <x z>` | Walk to a column, at any height. |
 | `#goto <y>` | Go up or down to a height. |
 | `#goto <block>` | Walk to the closest block of that type (`#goto crafting_table`). Looks in loaded chunks and in the long-distance cache. |

@@ -574,6 +574,30 @@ TEST(parkour_lands_on_candles) {
     CHECK_MSG(exec.playerFeet() == (BlockPos{0, 1, 2}), std::format("{}", exec.playerFeet()));
 }
 
+TEST(parkour_turns_around_a_block_between_two_candles) {
+    SettingsGuard guard;
+    Settings::get().allowParkour = Settings::get().allowParkourAscend = Settings::get().allowSprint = true;
+    Settings::get().allowBreak = Settings::get().allowPlace = false;
+    TestWorld world;
+    const BlockPos src{0, 1, 0}, dest{1, 2, 1};
+    world.set(0, 0, 0, testCandle());
+    world.set(1, 1, 1, testCandle());
+    world.fill(0, 0, 1, 0, 1, 1, Blocks::get().stone);
+    CalculationContext ctx(world.snapshot(), {.adventure = true}, true);
+    CHECK(movement_costs::ascend(ctx, 0, 1, 0, 0, 1) >= costs::COST_INF);
+    auto jump = movement_costs::planCornerJump(ctx, src, dest);
+    CHECK(jump && std::abs(jump->start.y - 0.375) < 0.001);
+    auto route = findPath(world, src, std::make_shared<GoalBlock>(dest));
+    CHECK_MSG(uses(route, MovementType::ParkourCorner), describe(route));
+    world.set(0, 1, 2, Blocks::get().stone);
+    CalculationContext exit(world.snapshot(), {.adventure = true}, true);
+    CHECK(movement_costs::traverse(exit, 1, 2, 1, 0, 1) >= costs::COST_INF);
+    MoveResult diagonal;
+    movement_costs::diagonal(exit, 1, 2, 1, 0, 2, diagonal);
+    CHECK(diagonal.cost >= costs::COST_INF);
+    CHECK(movement_costs::parkourJump(exit, dest, {0, 2, 1}).has_value());
+}
+
 TEST(parkour_hops_under_a_low_ceiling) {
     // a one block gap with a block at head height above it: a normal jump bumps 0.2 up
     SettingsGuard guard;
@@ -595,6 +619,47 @@ TEST(parkour_hops_under_a_low_ceiling) {
     CHECK(movement_costs::planCornerJump(ctx, start, finish).has_value());
     auto r = findPath(w, start, std::make_shared<GoalBlock>(finish));
     CHECK_MSG(r.type == PathResultType::SuccessToGoal, describe(r));
+}
+
+TEST(parkour_lands_one_block_lower_under_a_low_roof) {
+    SettingsGuard guard;
+    Settings::get().allowParkour = Settings::get().allowSprint = true;
+    Settings::get().allowBreak = Settings::get().allowPlace = false;
+    TestWorld world;
+    const BlockPos start{0, 2, 0}, landing{3, 1, 0};
+    const auto stone = Blocks::get().stone;
+    world.set(0, 1, 0, stone);
+    world.set(3, 0, 0, stone);
+    world.fill(1, 4, 0, 3, 4, 0, stone);
+    CalculationContext ctx(world.snapshot(), {.adventure = true}, true);
+    auto route = findPath(world, start, std::make_shared<GoalBlock>(landing));
+    CHECK_MSG(uses(route, MovementType::ParkourCorner), describe(route));
+    ctx.maxFallHeightNoWater = 0;
+    CHECK(!movement_costs::isCornerJump(ctx, start, landing));
+    world.fill(1, 2, -1, 1, 3, 1, stone);
+    CalculationContext blocked(world.snapshot(), {.adventure = true}, true);
+    CHECK(!movement_costs::planCornerJump(blocked, start, landing));
+}
+
+TEST(parkour_can_jump_out_from_under_an_overhang) {
+    SettingsGuard guard;
+    Settings::get().allowParkour = Settings::get().allowParkourAscend = Settings::get().allowSprint = true;
+    Settings::get().allowBreak = Settings::get().allowPlace = false;
+    TestWorld world;
+    const auto stone = Blocks::get().stone;
+    const BlockPos start{0, 1, 0}, landing{3, 2, 0};
+    world.set(0, 0, 0, stone);
+    world.set(0, 3, 0, stone);
+    world.set(3, 1, 0, stone);
+    world.set(3, 4, 0, stone);
+    CalculationContext ctx(world.snapshot(), {.adventure = true}, true);
+    auto jump = movement_costs::planCornerJump(ctx, start, landing);
+    CHECK(jump && std::ranges::count_if(jump->inputs, [](const auto& input) { return input.jump; }) == 1);
+    auto path = findPath(world, start, std::make_shared<GoalBlock>(landing));
+    CHECK_MSG(uses(path, MovementType::ParkourCorner), describe(path));
+    world.set(1, 3, 0, stone);
+    CalculationContext extendedRoof(world.snapshot(), {.adventure = true}, true);
+    CHECK(!movement_costs::planCornerJump(extendedRoof, start, landing));
 }
 
 TEST(terrain_dump_round_trip) {
@@ -808,6 +873,107 @@ TEST(shulker_climb_uses_the_side_the_lid_opens_to) {
     std::istringstream in(text);
     const TerrainDump dump = readTerrainDump(in);
     CHECK(dump.facings.size() == 1 && dump.facings[0].second == 5);
+}
+
+TEST(shulker_climb_waits_for_each_box_and_for_lid_contact) {
+    SettingsGuard guard;
+    Settings::get().allowParkour = Settings::get().allowParkourAscend = true;
+    TestWorld world;
+    const auto stone = Blocks::get().stone;
+    BlockProps box;
+    box.name = "minecraft:black_shulker_box";
+    box.parkourSupport = ParkourSupport::ShulkerBox;
+    box.solidTop = true;
+    const auto id = BlockRegistry::get().add(box);
+    world.set(0, 0, 0, id);
+    world.fill(1, 1, 0, 1, 2, 0, id);
+    world.set(1, 3, 0, stone);
+    const BlockPos src{0, 1, 0}, dest{1, 4, 0};
+    auto chunk = world.snapshot()->mutableChunk(0, 0);
+    chunk->setFacing(1, 1, 0, 4);
+    chunk->setFacing(1, 2, 0, 4);
+    struct DelayedPlayer : test::TestPlayer {
+        std::vector<BlockPos> requests;
+        int closes = 0;
+        bool openContainerAt(BlockPos p) override {
+            requests.push_back(p);
+            return true;
+        }
+        void closeOwnedContainer() override {
+            ++closes;
+            ownedContainer = containerOpened = false;
+        }
+    } player;
+    player.feet = {0.245, 1, 0.5};
+    player.facing.yaw = -90;
+    CalculationContext calc(world.snapshot(), {.adventure = true}, false);
+    const double cost = movement_costs::shulkerClimb(calc, src, dest);
+    CHECK(cost < costs::COST_INF && !calc.permitsModify(src));
+    InventoryBehavior inventory(player);
+    ExecContext ctx{player, calc, inventory, src};
+    auto move = Movement::create({MovementType::ParkourShulker, src, dest, cost, true});
+    auto tick = [&] { return move->update(ctx); };
+    CHECK(tick() == MovementStatus::Running);
+    CHECK(player.requests == std::vector<BlockPos>({{1, 1, 0}}));
+    for (int i = 0; i < 18; ++i) CHECK(tick() == MovementStatus::Running);
+    player.containerOpened = player.ownedContainer = true;
+    for (int i = 0; i < 11; ++i) CHECK(tick() == MovementStatus::Running && player.closes == 0);
+    CHECK(tick() == MovementStatus::Running && player.closes == 1);
+    player.facing.yaw = 85;
+    CHECK(tick() == MovementStatus::Running && !move->state().input(Input::Jump));
+    player.facing.yaw = -90;
+    CHECK(tick() == MovementStatus::Running && move->state().input(Input::Jump));
+    player.grounded = false;
+    player.feet = {0.71, 2.75, 0.5};
+    player.motion.y = 0.25;
+    CHECK(tick() == MovementStatus::Running);
+    CHECK(player.requests == std::vector<BlockPos>({{1, 1, 0}, {1, 2, 0}}));
+    player.containerOpened = player.ownedContainer = true;
+    for (int i = 0; i < 7; ++i) CHECK(tick() == MovementStatus::Running && player.closes == 1);
+    player.feet.y = 3.02;
+    player.motion.y = -0.23;
+    CHECK(tick() == MovementStatus::Running && player.closes == 1);
+    player.feet.y = 3.;
+    player.motion.y = -0.078;
+    CHECK(tick() == MovementStatus::Running && player.closes == 1);
+    CHECK(tick() == MovementStatus::Running && player.closes == 2);
+    CHECK(tick() == MovementStatus::Running && move->state().input(Input::Jump));
+    player.feet = {1.5, 4., 0.5};
+    player.grounded = true;
+    CHECK(tick() == MovementStatus::Success && player.transferRequests == 0);
+    move->reset();
+    player.feet = {0.245, 1, 0.5};
+    CHECK(tick() == MovementStatus::Running && player.requests.size() == 3);
+    move.reset();
+    CHECK(player.closes == 3);
+}
+
+TEST(staggered_shulker_wall_connects_confirmed_lids_to_a_stable_landing) {
+    SettingsGuard guard;
+    Settings::get().allowParkour = Settings::get().allowParkourAscend = true;
+    Settings::get().allowBreak = Settings::get().allowPlace = false;
+    TestWorld world;
+    const auto stone = Blocks::get().stone;
+    BlockProps box;
+    box.name = "minecraft:black_shulker_box";
+    box.parkourSupport = ParkourSupport::ShulkerBox;
+    const auto id = BlockRegistry::get().add(box);
+    const BlockPos start{2, 1, 3}, landing{1, 5, 2};
+    const std::vector<BlockPos> boxes{{1, 1, 2}, {1, 2, 1}, {1, 3, 2}};
+    world.set(2, 0, 3, stone);
+    world.set(1, 4, 2, stone);
+    for (auto b : boxes) {
+        world.set(b.x, b.y, b.z, id);
+        world.snapshot()->mutableChunk(0, 0)->setFacing(b.x, b.y, b.z, 5);
+    }
+    CalculationContext ctx(world.snapshot(), {.adventure = true}, true);
+    auto route = movement_costs::shulkerWallTo(ctx, start, landing);
+    CHECK(route && route->boxes == boxes && route->outward == Direction::East);
+    auto path = findPath(world, start, std::make_shared<GoalBlock>(landing));
+    CHECK_MSG(uses(path, MovementType::ShulkerWall), describe(path));
+    world.snapshot()->mutableChunk(0, 0)->setFacing(1, 2, 1, 4);
+    CalculationContext wrongFacing(world.snapshot(), {.adventure = true}, true);
+    CHECK(!movement_costs::shulkerWallTo(wrongFacing, start, landing));
 }
 
 TEST(ladder_hops_up_a_zigzag_and_around_a_corner) {
@@ -3870,7 +4036,7 @@ TEST(momentum_jump_clears_a_four_block_gap) {
     const SimRun run = simulateGoto(w.snapshot(), {0.5, 1, 3.5}, {0, 1, 11});
     CHECK_MSG(run.arrived, run.describe());
 
-    // the hop needs room: a ceiling over the run-up, or a run-up of 4 blocks, and there is no jump
+    // The hop needs headroom and at least four clear blocks behind takeoff.
     TestWorld low = w;
     low.set(0, 4, 3, b.stone);
     CalculationContext lowCtx(low.snapshot(), {}, true);
@@ -3879,7 +4045,33 @@ TEST(momentum_jump_clears_a_four_block_gap) {
     shortRun.fill(0, 0, 2, 0, 0, 6, b.stone);
     shortRun.set(0, 0, 11, b.stone);
     CalculationContext shortCtx(shortRun.snapshot(), {}, true);
-    CHECK(!movement_costs::momentumJump(shortCtx, {0, 1, 6}, {0, 1, 11}));
+    const auto shortJump = movement_costs::momentumJump(shortCtx, {0, 1, 6}, {0, 1, 11});
+    CHECK(shortJump && shortJump->runUp == 4);
+    const auto shortFlight = simulateGoto(shortRun.snapshot(), {0.5, 1, 6.5}, {0, 1, 11});
+    CHECK_MSG(shortFlight.arrived, shortFlight.describe());
+    // Reproduce losing horizontal momentum against a side wall during the first hop.
+    test::SimPlayer player(shortRun.snapshot());
+    player.feet = {0.5, 1, 6.5};
+    player.grounded = true;
+    InventoryBehavior inventory(player);
+    ExecContext exec{player, shortCtx, inventory, {0, 1, 6}};
+    auto move = Movement::create({MovementType::MomentumJump, {0, 1, 6}, {0, 1, 11}, 80, true});
+    bool tookOff = false, brakedOnLanding = false;
+    for (int tick = 0; tick < 250 && !brakedOnLanding; ++tick) {
+        move->update(exec);
+        const auto& out = move->state();
+        if (tookOff && player.grounded) {
+            brakedOnLanding = out.input(Input::Sneak) && out.input(Input::MoveBack) && !out.input(Input::Jump);
+            break;
+        }
+        player.step(out);
+        if (!player.grounded && out.input(Input::Jump)) tookOff = true;
+        if (tookOff && !player.grounded) player.motion.z = 0.;
+    }
+    CHECK(tookOff && brakedOnLanding);
+    shortRun.set(0, 0, 2, b.air);
+    CalculationContext tooShort(shortRun.snapshot(), {}, true);
+    CHECK(!movement_costs::momentumJump(tooShort, {0, 1, 6}, {0, 1, 11}));
 }
 
 TEST(simulated_climb_up_a_ladder_zigzag_on_one_wall) {

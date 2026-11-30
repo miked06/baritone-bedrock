@@ -17,11 +17,11 @@ struct MoveResult {
     }
 };
 
-enum class MovementType : uint8_t { Traverse, Ascend, Descend, Fall, Diagonal, Pillar, Downward, Parkour, ParkourCorner, ParkourShulker, EdgeWalk, LadderHop, LadderShimmy, MomentumJump };
+enum class MovementType : uint8_t { Traverse, Ascend, Descend, Fall, Diagonal, Pillar, Downward, Parkour, ParkourCorner, ParkourShulker, EdgeWalk, LadderHop, LadderShimmy, MomentumJump, ShulkerWall };
 
 inline bool isParkour(MovementType type) {
     return type == MovementType::Parkour || type == MovementType::ParkourCorner || type == MovementType::ParkourShulker ||
-           type == MovementType::MomentumJump;
+           type == MovementType::MomentumJump || type == MovementType::ShulkerWall;
 }
 
 // Every move the A* tries from a node (Baritone's Moves enum).
@@ -63,6 +63,14 @@ struct ParkourJump {
 };
 std::optional<ParkourJump> parkourJump(CalculationContext& ctx, const BlockPos& src, const BlockPos& dest);
 double shulkerClimb(CalculationContext& ctx, BlockPos src, BlockPos dest);
+struct ShulkerWall {
+    Direction outward;
+    std::vector<BlockPos> boxes;
+    BlockPos landing;
+    double cost;
+};
+std::optional<ShulkerWall> shulkerWall(CalculationContext& ctx, BlockPos src, Direction outward, int side);
+std::optional<ShulkerWall> shulkerWallTo(CalculationContext& ctx, BlockPos src, BlockPos dest);
 // Bedrock addition: jump into a ladder hanging one or two blocks ahead, one block up: the
 // feet reach its cell at the top of the jump and the wall behind it stops us there.
 void ladderJump(CalculationContext& ctx, int x, int y, int z, Direction dir, MoveResult& res);
@@ -83,9 +91,9 @@ double ladderShimmy(CalculationContext& ctx, BlockPos src, BlockPos dest);
 // Bedrock addition: a straight 4 block gap (5 blocks from the middle of one block to the middle
 // of the other). A sprint jump from the ground falls short of it by about a hundredth of a block;
 // it takes momentum: a hop on the run-up, then the jump the tick we land, which adds the jump
-// boost to the speed kept from the air. runUp: the free blocks behind the takeoff block (5 or 6)
+// boost to the speed kept from the air. runUp: the free blocks behind the takeoff block (4 to 6)
 // the executor backs up onto first.
-inline constexpr int kMomentumGap = 4, kMinMomentumRunUp = 5, kMaxMomentumRunUp = 6;
+inline constexpr int kMomentumGap = 4, kMinMomentumRunUp = 4, kMaxMomentumRunUp = 6;
 struct MomentumJump {
     int runUp;
     double cost;

@@ -27,7 +27,7 @@ CalculationContext::CalculationContext(std::shared_ptr<const WorldSnapshot> worl
     : bsi(std::move(world)), breakSpeed_(std::move(abilities.breakSpeed)) {
     const Settings& s = Settings::get();
     protection = bsi.world().protection();
-    hasWaterBucket = s.allowWaterBucketFall && abilities.hasWaterBucket && bsi.world().dimension() != 1;  // water evaporates in the nether
+    hasWaterBucket = s.allowWaterBucketFall && abilities.hasWaterBucket && bsi.world().dimension() != 1;
     hasThrowaway = s.allowPlace && abilities.hasThrowaway;
     canSprint = s.allowSprint && abilities.foodLevel > 6;
     frostWalker = abilities.frostWalker;
@@ -68,6 +68,14 @@ CalculationContext::CalculationContext(std::shared_ptr<const WorldSnapshot> worl
     blocksToAvoid = toSet(s.blocksToAvoid);
     blocksToDisallowBreaking = toSet(s.blocksToDisallowBreaking);
     blocksToAvoidBreaking = toSet(s.blocksToAvoidBreaking);
+    if (abilities.adventure) restrictTerrainChanges();
+}
+
+void CalculationContext::restrictTerrainChanges() {
+    movementOnly = true;
+    allowBreak = allowPlace = allowParkourPlace = false;
+    hasWaterBucket = hasThrowaway = false;
+    allowBreakAnyway.clear();
 }
 
 double CalculationContext::costOfPlacingAt(int x, int y, int z, const BlockProps& current) const {

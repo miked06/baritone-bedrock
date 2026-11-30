@@ -110,6 +110,7 @@ public:
     virtual bool isGliding() const { return false; }
     virtual bool isFlying() const { return false; }  // creative flight
     virtual bool isCreative() const { return false; }  // blocks break instantly
+    virtual bool isAdventure() const { return false; }
     virtual int foodLevel() const { return 20; }       // hunger 0-20
     virtual float health() const { return 20; }
     virtual bool holdUseItem(bool) { return false; }

@@ -140,6 +140,7 @@ public:
     bool calculatedWhileLoaded = true;
 
 protected:
+    void refreshValidPositions() { validPositions_.reset(); }
     virtual MovementState& updateState(ExecContext& ctx, MovementState& state);
     virtual bool prepared(ExecContext& ctx, MovementState& state);
     virtual std::unordered_set<BlockPos> calculateValidPositions() const = 0;

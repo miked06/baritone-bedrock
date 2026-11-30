@@ -239,19 +239,79 @@ double shulkerClimb(CalculationContext& ctx, BlockPos src, BlockPos dest) {
     // The opening lid is the step we stand on: it must open towards us (Bedrock facing ids).
     const uint8_t towardsUs = src.x > dest.x ? 5 : src.x < dest.x ? 4 : src.z > dest.z ? 3 : 2;
     const auto isBox = [&](BlockPos p) {
-        if (ctx.props(p.x, p.y, p.z).parkourSupport != ParkourSupport::ShulkerBox || !ctx.permitsModify(p)) return false;
+        if (ctx.props(p.x, p.y, p.z).parkourSupport != ParkourSupport::ShulkerBox ||
+            (ctx.protection && !ctx.protection->permitsModify(p))) return false;
         const auto facing = ctx.blockFacing(p);
         return !facing || *facing == towardsUs;
     };
+    const auto fullSupport = [&](BlockPos feet) {
+        const auto& block = ctx.props(feet.x, feet.y - 1, feet.z);
+        return (block.fullCube || block.parkourSupport == ParkourSupport::ShulkerBox) &&
+               canParkourOn(ctx, feet.below());
+    };
     if (!isBox(lower) || (delta.y == 3 && !isBox(lower.above())) ||
-        !ctx.props(dest.x, dest.y - 1, dest.z).fullCube ||
-        !ctx.props(src.x, src.y - 1, src.z).fullCube) return COST_INF;
+        !fullSupport(dest) || !fullSupport(src)) return COST_INF;
     // The lids extend into the launch column. It needs room for three consecutive jumps.
     for (int y = src.y; y <= dest.y + 2; ++y)
         if (!fullyPassable(ctx, src.x, y, src.z) || ctx.isAvoided(ctx.props(src.x, y, src.z))) return COST_INF;
     for (int y = dest.y; y <= dest.y + 2; ++y)
         if (!fullyPassable(ctx, dest.x, y, dest.z) || ctx.isAvoided(ctx.props(dest.x, y, dest.z))) return COST_INF;
     return (delta.y == 3 ? 64 : 42) + delta.y * ctx.jumpPenalty;
+}
+
+// Rising shulkers set into a wall. The lids are temporary, so only the solid
+// landing at the end becomes an A* node.
+std::optional<ShulkerWall> shulkerWall(CalculationContext &ctx, BlockPos src, Direction outward, int side) {
+    if (!ctx.allowParkour || !ctx.allowParkourAscend) return {};
+    const auto n = offsetOf(outward);
+    auto sideways = [&](BlockPos p, int step) { return p.offset(-n.z * step, 0, n.x * step); };
+    BlockPos box = sideways(src.offset(opposite(outward)), side);
+    auto usable = [&](BlockPos p) {
+        return ctx.props(p.x, p.y, p.z).parkourSupport == ParkourSupport::ShulkerBox &&
+               ctx.blockFacing(p) == static_cast<uint8_t>(outward) &&
+               (!ctx.protection || ctx.protection->permitsModify(p));
+    };
+    if (!usable(box) || !canParkourOn(ctx, src.below())) return {};
+    auto clear = [&](BlockPos feet, int height) {
+        if (!ctx.isLoadedLive(feet.x, feet.z)) return false;
+        for (int i = 0; i < height; ++i) {
+            const auto &block = ctx.props(feet.x, feet.y + i, feet.z);
+            if (ctx.isAvoided(block) || !fullyPassable(ctx, feet.x, feet.y + i, feet.z, block)) return false;
+        }
+        return true;
+    };
+    ShulkerWall route{outward, {}, {}, 0};
+    BlockPos previous = src;
+    while (route.boxes.size() < 12) {
+        const BlockPos lid = box.offset(outward);
+        if (!clear(previous, 4) || !clear(lid, 4) || !ctx.permitsSegment(previous, lid.above())) return {};
+        route.boxes.push_back(box);
+        const BlockPos landing = box.above(2);
+        if (ctx.props(box.x, box.y + 1, box.z).fullCube && canParkourOn(ctx, landing.below()) && clear(landing, 2) &&
+            ctx.permitsSegment(lid.above(), landing)) {
+            if (std::ranges::find(ctx.failedShulkerClimbs, std::pair{src, landing}) != ctx.failedShulkerClimbs.end())
+                return {};
+            route.landing = landing;
+            route.cost = 48 + (36 + ctx.jumpPenalty) * route.boxes.size();
+            return route;
+        }
+        const BlockPos left = sideways(box.above(), -1), right = sideways(box.above(), 1);
+        if (usable(left))
+            box = left;
+        else if (usable(right))
+            box = right;
+        else
+            return {};
+        previous = lid.above();
+    }
+    return {};
+}
+
+std::optional<ShulkerWall> shulkerWallTo(CalculationContext &ctx, BlockPos src, BlockPos dest) {
+    for (auto direction : kHorizontals)
+        for (int side : {-1, 1})
+            if (auto wall = shulkerWall(ctx, src, direction, side); wall && wall->landing == dest) return wall;
+    return {};
 }
 
 double traverse(CalculationContext& ctx, int x, int y, int z, int destX, int destZ) {
@@ -263,6 +323,7 @@ double traverse(CalculationContext& ctx, int x, int y, int z, int destX, int des
     bool frostWalker = standingOnABlock && !ctx.assumeWalkOnWater && canUseFrostWalker(ctx, destOn);
 
     if (frostWalker || canWalkOn(ctx, destX, y - 1, destZ, destOn)) {  // a walk, not a bridge
+        if (srcDown.isCandle() && destOn.collides && destOn.height - srcDown.height > 0.6) return COST_INF;
         double WC = WALK_ONE_BLOCK_COST;
         bool water = false;
         bool sneaking = false;
@@ -334,6 +395,9 @@ double ascend(CalculationContext& ctx, int x, int y, int z, int destX, int destZ
         return COST_INF;  // it would fall on us and could suffocate us
     }
     const BlockProps& srcDown = ctx.props(x, y - 1, z);
+    // The path node above a candle is higher than the feet actually are.
+    if (srcDown.isCandle() && 1 + (additionalPlacementCost > 0 ? 1.0 : toPlace.height) - srcDown.height > 1.25)
+        return COST_INF;
     // Bedrock addition: on the thin top of a ladder (the climb ends pressed against its wall)
     // the jump works as from a block; from inside a ladder it does not.
     const bool ladderTop = srcDown.type == T::Ladder && ladderWall(srcDown) && !isClimbable(ctx.props(x, y, z));
@@ -488,6 +552,10 @@ void diagonal(CalculationContext& ctx, int x, int y, int z, int destX, int destZ
             }
         }
         frostWalker = frostWalker && !ctx.assumeWalkOnWater;
+    }
+    if (fromDown->isCandle() && destWalkOn->collides && !descend) {
+        const double rise = (ascend ? 1.0 : 0.0) + destWalkOn->height - fromDown->height;
+        if (rise > (ascend ? 1.25 : 0.6)) return;
     }
     double multiplier = WALK_ONE_BLOCK_COST;
     bool sneaking = false;
@@ -1027,6 +1095,13 @@ void applyShulkerClimb(const Move& m, CalculationContext& ctx, int x, int y, int
 
 constexpr Direction N = Direction::North, S = Direction::South, E = Direction::East, W = Direction::West;
 
+void applyShulkerWall(const Move& m, CalculationContext& ctx, int x, int y, int z, MoveResult& res) {
+    const auto n = offsetOf(m.direction);
+    const int side = -n.z * m.dx + n.x * m.dz;
+    if (auto wall = shulkerWall(ctx, {x,y,z}, m.direction, side))
+        res = {wall->landing.x, wall->landing.y, wall->landing.z, wall->cost};
+}
+
 }  // namespace
 
 std::span<const Move> allMoves() {
@@ -1063,8 +1138,18 @@ std::span<const Move> allMoves() {
         std::vector<Move> result(moves.begin(), moves.end());
         for (auto dir : kHorizontals) {
             const auto step = offsetOf(dir);
+            for (int side : {-1, 1})
+                result.push_back({"SHULKER_WALL", MT::ShulkerWall, -step.z * side - step.x, 2, step.x * side - step.z,
+                                  true, true, dir, applyShulkerWall});
             result.push_back({"PARKOUR_CORNER", MT::ParkourCorner, 2 * step.x, 0, 2 * step.z, false, false, dir, applyCornerJump});
             result.push_back({"PARKOUR_CORNER", MT::ParkourCorner, 3 * step.x, 0, 3 * step.z, false, false, dir, applyCornerJump});
+            result.push_back({"PARKOUR_LOW_DROP", MT::ParkourCorner, 3 * step.x, -1, 3 * step.z, false, false, dir, applyCornerJump});
+            result.push_back({"PARKOUR_OVERHANG", MT::ParkourCorner, 3 * step.x, 1, 3 * step.z, false, false, dir, applyCornerJump});
+            for (int side : {-2, 2})
+                result.push_back({"PARKOUR_OVERHANG", MT::ParkourCorner, 3 * step.x - side * step.z, 1,
+                                  3 * step.z + side * step.x, false, false, dir, applyCornerJump});
+            result.push_back({"PARKOUR_CANDLE", MT::ParkourCorner, step.x - step.z, 1, step.z + step.x,
+                              false, false, dir, applyCornerJump});
             result.push_back({"PARKOUR_SHULKER", MT::ParkourShulker, step.x, 2, step.z, false, false, dir, applyShulkerClimb});
             result.push_back({"PARKOUR_SHULKER", MT::ParkourShulker, step.x, 3, step.z, false, false, dir, applyShulkerClimb});
             result.push_back({"PARKOUR_LADDER", MT::Parkour, 2 * step.x, 1, 2 * step.z, true, true, dir, applyLadderJump});

@@ -22,6 +22,7 @@ struct PlayerAbilities {
     int frostWalker = 0;        // level on the worn boots
     int depthStrider = 0;       // water movement efficiency, levels 0-3
     BreakSpeedFn breakSpeed;    // empty = bare hands with the vanilla formula
+    bool adventure = false;
 };
 
 class CalculationContext {
@@ -30,7 +31,8 @@ public:
 
     BlockStateInterface bsi;
     std::shared_ptr<const ProtectionPolicy> protection;
-    bool permitsModify(BlockPos p) const { return !protection || protection->permitsModify(p); }
+    void restrictTerrainChanges();
+    bool permitsModify(BlockPos p) const { return !movementOnly && (!protection || protection->permitsModify(p)); }
     bool permitsSegment(BlockPos a, BlockPos b) const { return !protection || protection->permitsSegment(a, b); }
 
     StateId get(int x, int y, int z) { return bsi.get(x, y, z); }
@@ -57,6 +59,7 @@ public:
 
     // Snapshot of settings
     bool hasWaterBucket, hasThrowaway, canSprint;
+    bool movementOnly = false;
     double placeBlockCost;
     bool allowBreak;
     bool allowPlace, allowPlaceInFluidsSource, allowPlaceInFluidsFlow;

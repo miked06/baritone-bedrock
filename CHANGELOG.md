@@ -2,7 +2,18 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 1.10.3
+
+- `#parkour <x y z>` plans and executes a movement-only route. Shulker jumps wait
+  for each box to open and for the player's feet to settle on the extended lid.
+- Baritone can climb a wall of staggered shulker boxes. It checks each box's
+  opening direction and follows the lids to a solid landing. Tested in game
+  from `-50 -31 -34` to `-51 -25 -35` on Dean's Terrible Towers.
+- Baritone can time its takeoff at the edge of a low ceiling and steer onto
+  a single candle. It also accounts for the candle's height when choosing how
+  to leave it. In game, it crossed both candles and reached `-54 -21 -35`.
+- Baritone can jump back under a low ceiling to a platform three blocks away
+  and one block lower. The planner checks the flight and the configured fall limit.
 
 - **Parkour under candles and ceilings.** Jumps with a block or a candle 3 blocks
   above them were refused (Baritone's head-bump rule). A bump there only lowers the

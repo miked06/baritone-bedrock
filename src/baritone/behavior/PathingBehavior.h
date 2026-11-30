@@ -101,6 +101,7 @@ private:
     GoalPtr goal_;
     BlockPos expectedSegmentStart_;
     std::vector<std::pair<BlockPos, BlockPos>> failedShulkerClimbs_;
+    std::vector<std::pair<BlockPos, BlockPos>> retriedShulkerClimbs_;
 
     bool safeToCancel_ = true;
     bool pauseRequested_ = false;

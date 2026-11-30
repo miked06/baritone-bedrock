@@ -82,7 +82,10 @@ std::optional<double> PathingBehavior::ticksRemainingInSegment() const {
 
 void PathingBehavior::secretInternalSetGoal(GoalPtr goal) {
     std::lock_guard lock(planLock_);
-    if (goal != goal_ && (!goal || !goal_ || !goal->sameAs(*goal_))) failedShulkerClimbs_.clear();
+    if (goal != goal_ && (!goal || !goal_ || !goal->sameAs(*goal_))) {
+        failedShulkerClimbs_.clear();
+        retriedShulkerClimbs_.clear();
+    }
     goal_ = std::move(goal);
 }
 
@@ -356,8 +359,14 @@ void PathingBehavior::tickPath() {
     if (current_->failed() || current_->finished()) {
         if (const auto& climb = current_->failedShulkerClimb(); climb &&
             std::ranges::find(failedShulkerClimbs_, *climb) == failedShulkerClimbs_.end()) {
-            // A box can look usable from either side in the block snapshot, but its lid only opens one way.
-            failedShulkerClimbs_.push_back(*climb);
+            // An unknown lid may face the other way. With a confirmed facing a missed
+            // landing or delayed screen is transient, so allow one more approach.
+            const auto& [src, dest] = *climb;
+            const bool knownFacing = std::abs(src.x - dest.x) + std::abs(src.z - dest.z) > 1 ||
+                                     liveCalc_->blockFacing({dest.x, src.y, dest.z}).has_value();
+            if (knownFacing && std::ranges::find(retriedShulkerClimbs_, *climb) == retriedShulkerClimbs_.end())
+                retriedShulkerClimbs_.push_back(*climb);
+            else failedShulkerClimbs_.push_back(*climb);
             next_.reset();
             std::lock_guard calc(calcLock_);
             if (inProgress_) inProgress_->cancel();
@@ -418,7 +427,7 @@ std::string PathingBehavior::debugState() const {
     if (!current_) return "idle";
     Movement* m = current_->currentMovement();
     if (!m) return "done";
-    static constexpr const char* types[] = {"Traverse", "Ascend", "Descend", "Fall", "Diagonal", "Pillar", "Downward", "Parkour", "ParkourCorner", "ParkourShulker", "EdgeWalk", "LadderHop", "LadderShimmy", "MomentumJump"};
+    static constexpr const char* types[] = {"Traverse", "Ascend", "Descend", "Fall", "Diagonal", "Pillar", "Downward", "Parkour", "ParkourCorner", "ParkourShulker", "EdgeWalk", "LadderHop", "LadderShimmy", "MomentumJump", "ShulkerWall"};
     static constexpr const char* statuses[] = {"Prepping", "Waiting", "Running", "Success", "Unreachable", "Failed", "Canceled"};
     return std::format("{} {} -> {} {}", types[static_cast<int>(m->type())], m->src(), m->dest(),
                        statuses[static_cast<int>(m->state().status)]);

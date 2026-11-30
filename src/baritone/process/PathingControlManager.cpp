@@ -41,6 +41,13 @@ void PathingControlManager::preTick() {
     inControlThisTick_ = nullptr;
     PathingBehavior& p = baritone_.pathing();
     command_ = executeProcesses();
+    // The first plan can start below, before control returns to Baritone::tick.
+    std::function<void(CalculationContext&)> customizer;
+    if (auto* process = inControlThisTick_) {
+        customizer = [process](CalculationContext& c) { process->customizeContext(c); };
+        if (p.liveContext()) customizer(*p.liveContext());
+    }
+    p.setContextCustomizer(std::move(customizer));
     if (!command_) {
         p.cancelSegmentIfSafe();
         p.secretInternalSetGoal(nullptr);

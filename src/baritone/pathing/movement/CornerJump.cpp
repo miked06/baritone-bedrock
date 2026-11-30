@@ -180,7 +180,7 @@ std::optional<CornerJump> search(const std::vector<Box>& boxes, BlockPos src, Bl
 }
 
 std::optional<CornerJump> searchSteeredLanding(const std::vector<Box>& boxes, BlockPos dest,
-                                               Vec3d start, float heading) {
+                                               Vec3d start, float heading, double landingHeight, bool narrow = false) {
     // Seed short sprints from the takeoff ledge. Once airborne, retain trajectories that get
     // close to the landing platform with enough time left to turn and brake.
     constexpr std::size_t width = 240;
@@ -224,11 +224,12 @@ std::optional<CornerJump> searchSteeredLanding(const std::vector<Box>& boxes, Bl
             for (const Candidate& parent : beam) {
                 for (const auto& control : controls) {
                     const auto sample = step(parent.sample, control, boxes);
-                    if (!sample || sample->position[1] < dest.y - 0.01) continue;
-                    if (sample->onGround && std::abs(sample->position[1] - dest.y) < 0.01 &&
-                        std::abs(sample->position[0] - target.x) < 0.36 &&
-                        std::abs(sample->position[2] - target.z) < 0.36 &&
-                        std::hypot(sample->velocity[0], sample->velocity[2]) < 0.15) {
+                    if (!sample || sample->position[1] < std::min(start.y, landingHeight) - 0.01) continue;
+                    const double margin = narrow ? 0.14 : 0.36;
+                    if (sample->onGround && std::abs(sample->position[1] - landingHeight) < 0.01 &&
+                        std::abs(sample->position[0] - target.x) < margin &&
+                        std::abs(sample->position[2] - target.z) < margin &&
+                        std::hypot(sample->velocity[0], sample->velocity[2]) < (narrow ? 0.09 : 0.15)) {
                         CornerJump plan{start, {parent.inputs.begin(), parent.inputs.begin() + tick}};
                         plan.inputs.push_back(control.input);
                         return plan;
@@ -242,6 +243,50 @@ std::optional<CornerJump> searchSteeredLanding(const std::vector<Box>& boxes, Bl
         }
     }
     return std::nullopt;
+}
+
+// When the body clears the overhang on the last grounded tick, it can jump at
+// full height. Keep some margin on both sides of the lip to tolerate small
+// errors in the actual run-up. A candle may need a curved approach past a wall.
+std::optional<CornerJump> jumpFromLip(const std::vector<Box>& boxes, BlockPos src, Vec3d origin,
+                                      Vec3d target, float heading, bool narrow, Vec3d approachOffset) {
+    const auto run = steering({heading, true, false});
+    Sample approach{{origin.x, origin.y, origin.z}, {0, -0.0784, 0}, true};
+    auto edgeDistance = [&](const Sample& s) {
+        return std::max(std::abs(s.position[0] - src.x - 0.5), std::abs(s.position[2] - src.z - 0.5));
+    };
+    std::vector<CornerJumpInput> inputs;
+    for (int i = 0; i < 9 && approach.onGround; ++i) {
+        auto next = step(approach, run, boxes);
+        if (!next) break;
+        inputs.push_back(run.input);
+        const bool atLip = edgeDistance(approach) < 0.74 && edgeDistance(*next) > 0.86;
+        approach = *next;
+        if (!approach.onGround || !atLip) continue;
+        for (int release = 1; release <= 14; ++release) {
+            auto sample = approach;
+            auto sequence = inputs;
+            for (int tick = 0; tick < 18; ++tick) {
+                const double dx = target.x - sample.position[0], dz = target.z - sample.position[2];
+                const double lead = std::clamp(std::hypot(dx,dz) - 0.7, 0.0, 1.0);
+                const float yaw = narrow ? yawFor(dx + lead * approachOffset.x - 2.5 * sample.velocity[0],
+                                                  dz + lead * approachOffset.z - 2.5 * sample.velocity[2]) : heading;
+                const auto control = steering({yaw, tick < release, tick == 0});
+                auto airborne = step(sample, control, boxes);
+                if (!airborne || airborne->position[1] < src.y-0.01) break;
+                sample = *airborne;
+                sequence.push_back(control.input);
+                if (narrow && sample.onGround &&
+                    std::max(std::abs(sample.position[0] - target.x), std::abs(sample.position[2] - target.z)) > 0.27)
+                    break;
+                if (sample.onGround && std::abs(sample.position[1]-target.y) < 0.01 &&
+                    std::hypot(sample.position[0]-target.x, sample.position[2]-target.z) < (narrow ? 0.15 : 0.39) &&
+                    std::hypot(sample.velocity[0],sample.velocity[2]) < 0.12)
+                    return CornerJump{origin, std::move(sequence)};
+            }
+        }
+    }
+    return {};
 }
 
 // A one block gap with a block at head height above it: a normal jump bumps its head 0.2
@@ -269,10 +314,35 @@ bool isCornerJump(CalculationContext& ctx, BlockPos src, BlockPos dest) {
     const int distance = std::abs(d.x) + std::abs(d.z);
     const bool flat = d.y == 0 && (distance == 2 || distance == 3) && (d.x == 0 || d.z == 0);
     const bool lower = d.y == -1 && d.x * d.x + d.z * d.z == 10;
+    const bool straightDrop = d.y == -1 && distance == 3 && (d.x == 0 || d.z == 0);
     const bool underLedge = d.y == -2 && std::abs(d.x) == 2 && std::abs(d.z) == 2;
+    const auto& landing = ctx.props(dest.x, dest.y - 1, dest.z);
+    if (d.y == 1 && std::abs(d.x) == 1 && std::abs(d.z) == 1 && landing.isCandle()) {
+        return ctx.allowParkour && ctx.allowParkourAscend && ctx.canSprint &&
+               ctx.props(src.x, src.y - 1, src.z).isCandle() && helper::canParkourOn(ctx,src.below()) &&
+               helper::canParkourOn(ctx,dest.below()) && ctx.permitsSegment(src,dest);
+    }
+    if (d.y == 1 && ((distance == 3 && (!d.x || !d.z)) ||
+                     (landing.isCandle() && d.x * d.x + d.z * d.z == 13))) {
+        if (!ctx.allowParkour || !ctx.allowParkourAscend || !ctx.canSprint ||
+            (!ctx.props(src.x, src.y + 2, src.z).fullCube && !ctx.props(src.x, src.y + 3, src.z).fullCube) ||
+            !ctx.props(src.x, src.y - 1, src.z).fullCube ||
+            (!landing.fullCube && !landing.isCandle()) || !ctx.permitsSegment(src, dest) ||
+            !helper::canParkourOn(ctx, src.below()) || !helper::canParkourOn(ctx, dest.below()))
+            return false;
+        for (int i = 1; i <= 2; ++i) {
+            const BlockPos gap = src.offset(static_cast<int>(std::round(i * d.x / 3.0)), 0,
+                                            static_cast<int>(std::round(i * d.z / 3.0)));
+            if (helper::canWalkOn(ctx, gap.x, gap.y - 1, gap.z)) return false;
+            for (int j = 0; j <= 2; ++j)
+                if (!helper::fullyPassable(ctx, gap.x, gap.y + j, gap.z)) return false;
+        }
+        return true;
+    }
     if (flat && distance == 2 && isLowCeilingHop(ctx, src, dest)) return true;
-    if (!ctx.allowParkour || !ctx.canSprint || (!flat && !lower && !underLedge) ||
-        -d.y > ctx.maxFallHeightNoWater || !ctx.props(dest.x, dest.y - 1, dest.z).fullCube) return false;
+    if (!ctx.allowParkour || !ctx.canSprint || (!flat && !lower && !underLedge && !straightDrop) || -d.y > ctx.maxFallHeightNoWater ||
+        !ctx.props(dest.x, dest.y - 1, dest.z).fullCube)
+        return false;
 
     const auto clearEndpoints = [&] {
         return ctx.props(src.x, src.y - 1, src.z).fullCube &&
@@ -293,6 +363,15 @@ bool isCornerJump(CalculationContext& ctx, BlockPos src, BlockPos dest) {
 
     const BlockPos forward{std::abs(d.x) > std::abs(d.z) ? d.x / std::abs(d.x) : 0, 0,
                            std::abs(d.z) > std::abs(d.x) ? d.z / std::abs(d.z) : 0};
+    if (straightDrop) {
+        const BlockPos first = src + forward;
+        const BlockPos second = first + forward;
+        // The ordinary jump's arc hits the roof. A head bump can still carry
+        // the player across the gap to a platform one block lower.
+        return ctx.props(first.x, first.y + 2, first.z).fullCube && clearEndpoints() &&
+               !helper::canWalkOn(ctx, first.x, first.y - 1, first.z) &&
+               !helper::canWalkOn(ctx, second.x, second.y - 2, second.z);
+    }
     const BlockPos middle = dest - forward + BlockPos{0, -d.y, 0};
     if (!ctx.props(middle.x, middle.y, middle.z).collides ||
         !ctx.props(middle.x, middle.y + 1, middle.z).collides || !clearEndpoints()) return false;
@@ -335,9 +414,16 @@ std::optional<CornerJump> planCornerJump(CalculationContext& ctx, BlockPos src, 
                 const auto& p = ctx.props(x, y, z);
                 bool hazard = helper::avoidWalkingInto(p) || ctx.isAvoided(p) || !ctx.permitsSegment(src, {x,y,z});
                 if (!p.collides && !hazard) continue;
-                boxes.push_back({{double(x), y + (p.topSlab ? 0.5 : 0), double(z)},
-                                 {x + 1.0, y + std::max(hazard ? 1.0 : 0.0, double(p.height)), z + 1.0},
-                                 hazard});
+                const double hx = !hazard && p.isCandle() ? p.supportHalfX() : 0.5;
+                const double hz = !hazard && p.isCandle() ? p.supportHalfZ() : 0.5;
+                // Brushing the corner beside a candle kills horizontal speed. Leave
+                // steering tolerance there instead of counting on clearing it by a pixel.
+                const bool cornerMargin = d.y == 1 && std::abs(d.x) + std::abs(d.z) == 5 &&
+                    std::abs(dest.x-x) + std::abs(dest.z-z) == 1 && p.fullCube && y >= dest.y - 1;
+                const double clearance = cornerMargin ? 0.07 : 0.0;
+                boxes.push_back({{x + 0.5 - hx - clearance, y + (p.topSlab ? 0.5 : 0), z + 0.5 - hz - clearance},
+                                 {x + 0.5 + hx + clearance, y + std::max(hazard ? 1.0 : 0.0, double(p.height)), z + 0.5 + hz + clearance},
+                                 hazard || cornerMargin});
             }
         }
     }
@@ -349,6 +435,35 @@ std::optional<CornerJump> planCornerJump(CalculationContext& ctx, BlockPos src, 
         });
     };
     const bool longFlat = d.y == 0 && std::abs(d.x) + std::abs(d.z) == 3;
+    if (d.y == 1 && std::abs(d.x) == 1 && std::abs(d.z) == 1) {
+        const double startY = src.y - 1 + ctx.props(src.x,src.y-1,src.z).height;
+        const double endY = dest.y - 1 + ctx.props(dest.x,dest.y-1,dest.z).height;
+        const Vec3d origin = start.value_or(Vec3d{src.x+0.5,startY,src.z+0.5});
+        if (!validStart(origin)) return {};
+        return searchSteeredLanding(boxes,dest,origin,yawFor(d.x,d.z),endY,true);
+    }
+    if (d.y == 1) {
+        const auto& support = ctx.props(dest.x, dest.y - 1, dest.z);
+        const Vec3d target{dest.x + 0.5, dest.y - 1 + support.height, dest.z + 0.5};
+        const float heading = yawFor(d.x, d.z);
+        for (double offset : {-0.12, 0.12, -0.24, 0.24, 0.0}) {
+            const double length = std::hypot(d.x, d.z);
+            const Vec3d origin = start.value_or(Vec3d{src.x + 0.5 + offset * d.x / length, double(src.y),
+                                                       src.z + 0.5 + offset * d.z / length});
+            if (!validStart(origin)) continue;
+            for (float bend : {0.f, 15.f, -15.f, 30.f, -30.f, 45.f, -45.f}) {
+                if (bend && !support.isCandle()) break;
+                for (double side : {0.0, -0.25, 0.25, -0.4, 0.4, -0.55, 0.55, -0.9, 0.9}) {
+                    if (side && !support.isCandle()) break;
+                    const Vec3d lead{-side * d.z / length, 0.0, side * d.x / length};
+                    if (auto jump = jumpFromLip(boxes, src, origin, target, heading + bend, support.isCandle(), lead))
+                        return jump;
+                }
+            }
+            if (start) break;
+        }
+        return {};
+    }
     if (d.y < 0 || longFlat || isLowCeilingHop(ctx, src, dest)) {
         using Offsets = std::array<std::pair<double, double>, 4>;
         const Offsets stages = longFlat ? Offsets{{{0.28, 0.28}, {-0.28, 0.28}, {0.28, -0.28}, {-0.28, -0.28}}}
@@ -359,7 +474,7 @@ std::optional<CornerJump> planCornerJump(CalculationContext& ctx, BlockPos src, 
             const Vec3d origin = start.value_or(staging);
             if (validStart(origin)) {
                 const float heading = std::round(yawFor(d.x, d.z) / 15) * 15;
-                if (auto plan = searchSteeredLanding(boxes, dest, origin, heading)) return plan;
+                if (auto plan = searchSteeredLanding(boxes, dest, origin, heading, dest.y)) return plan;
             }
             if (start) break;
         }

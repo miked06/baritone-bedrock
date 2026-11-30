@@ -292,6 +292,14 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      bot.baritone().customGoal().setGoalAndPath(goal);
                  }});
 
+    manager.add({{"parkour"}, "parkour x y z", "Reach a parkour goal without breaking or placing blocks", [&bot](const Args& args) {
+        if (args.size() != 3) throw CommandError("Usage: #parkour x y z");
+        auto goal = parseGoal(args, requirePlayer());
+        bot.cancelAll();
+        bot.baritone().customGoal().parkourTo(goal);
+        chat::info(std::format("Parkour goal: {}", goal->toString()));
+    }});
+
     manager.add({{"goal"}, "goal [x y z | x z | y | clear]", "Set the goal without starting to move", [&bot](const Args& args) {
         auto& player = requirePlayer();
         if (!args.empty() && (args[0] == "clear" || args[0] == "reset" || args[0] == "none")) {

@@ -345,6 +345,10 @@ double Movement::calculateCost(CalculationContext& ctx) const {
         case MovementType::Downward: return movement_costs::downward(ctx, src_.x, src_.y, src_.z);
         case MovementType::ParkourCorner: return COST_INF;
         case MovementType::ParkourShulker: return movement_costs::shulkerClimb(ctx, src_, dest_);
+        case MovementType::ShulkerWall: {
+            auto wall = movement_costs::shulkerWallTo(ctx, src_, dest_);
+            return wall ? wall->cost : COST_INF;
+        }
         case MovementType::LadderHop: return movement_costs::ladderHop(ctx, src_, dest_);
         case MovementType::LadderShimmy: return movement_costs::ladderShimmy(ctx, src_, dest_);
         case MovementType::MomentumJump: {
@@ -424,6 +428,8 @@ MovementStatus Movement::update(ExecContext& ctx) {
             }
         }
     }
+    if (ctx.calc.movementOnly)
+        state.setInput(Input::ClickLeft, false).setInput(Input::ClickRight, false);
     currentState_ = state;
     lastOutput_ = state;
     if (isComplete(state.status)) lastOutput_.inputs.reset();
@@ -544,6 +550,24 @@ protected:
         }
 
         if (isTheBridgeBlockThere) {
+            // A ladder top is a thin ledge along its backing block. Aiming
+            // at the cell centre can carry us past it when the route turns.
+            const auto targetWall = helper::ladderWall(ctx.props(dest_.below()));
+            if ((targetWall || helper::ladderWall(fd)) && pos.y >= src_.y - 0.08) {
+                // Keep the centre at least the player's half-width off the wall,
+                // including when the wall first appears beside the next ladder.
+                const double x = dest_.x + 0.5 + (targetWall ? targetWall->x * 0.15 : 0.);
+                const double z = dest_.z + 0.5 + (targetWall ? targetWall->z * 0.15 : 0.);
+                const double dx = x - pos.x, dz = z - pos.z;
+                state.setInput(Input::Sneak, true);
+                if (std::hypot(dx, dz) < 0.14 && ctx.player.onGround())
+                    return state.setStatus(MovementStatus::Success);
+                const float yaw = static_cast<float>(std::atan2(-dx, dz) * 180 / std::numbers::pi);
+                state.setTarget({Rotation{yaw, ctx.playerRotations().pitch}, false});
+                if (std::abs(std::remainder(ctx.playerRotations().yaw - yaw, 360.f)) < 15)
+                    state.setInput(Input::MoveForward, true);
+                return state;
+            }
             if (feet == dest_) return state.setStatus(MovementStatus::Success);
             BlockPos dir = direction();
             if (Settings::get().overshootTraverse && (feet == dest_ + dir || feet == dest_ + dir + dir)) {
@@ -1338,6 +1362,8 @@ public:
     void reset() override {
         Movement::reset();
         playing_ = false;
+        finishingOverhang_ = false;
+        extraRunupTicks_ = 0;
         route_.reset();
         tick_ = 0;
     }
@@ -1355,7 +1381,13 @@ protected:
         Movement::updateState(ctx, state);
         if (state.status != MovementStatus::Running) return state;
         const Vec3d pos = ctx.player.position(), velocity = ctx.player.velocity();
-        if (pos.y < std::min(src_.y, dest_.y) - 0.08) return state.setStatus(MovementStatus::Unreachable);
+        const double minY = std::min(src_.y - 1 + ctx.props(src_.below()).height,
+                                     dest_.y - 1 + ctx.props(dest_.below()).height);
+        if (pos.y < minY - 0.08) return state.setStatus(MovementStatus::Unreachable);
+        const double landingY = dest_.y - 1 + ctx.props(dest_.below()).height;
+        if (!playing_ && ctx.playerFeet() == dest_ && ctx.player.onGround() && std::abs(pos.y - landingY) < 0.04 &&
+            std::hypot(velocity.x, velocity.z) < 0.12)
+            return state.setStatus(MovementStatus::Success);
         const auto view = ctx.playerRotations();
         auto pointAt = [&](float yaw) { state.setTarget({Rotation{yaw, 0}, false}); };
         auto centerOn = [&](Vec3d target) {
@@ -1379,15 +1411,46 @@ protected:
             pointAt(yaw);
             if (std::abs(std::remainder(view.yaw - yaw, 360.f)) > 2) return state;
             auto actual = movement_costs::planCornerJump(ctx.calc, src_, dest_, pos);
-            if (!actual) return state.setStatus(MovementStatus::Unreachable);
-            if (std::abs(std::remainder(view.yaw - actual->inputs.front().yaw, 360.f)) > 2) {
+            // Lip jumps correct their launch tick from the measured position below.
+            // At rest within 0.045 of the staging point, keep the validated plan
+            // when the exact pose falls just outside the simulation's safety margin.
+            if (!actual && (dest_.y != src_.y + 1 || ctx.props(src_.below()).isCandle()))
+                return state.setStatus(MovementStatus::Unreachable);
+            if (actual && std::abs(std::remainder(view.yaw - actual->inputs.front().yaw, 360.f)) > 2) {
                 route_ = std::move(actual);
                 return state;
             }
-            route_ = std::move(actual);
+            if (actual) route_ = std::move(actual);
             playing_ = true;
         }
+        // The head can brush the side of a roof above the landing, cancelling
+        // horizontal momentum. Keep stepping onto the block as the head clears it.
+        const auto d = dest_ - src_;
+        if (d.y == 1 && std::abs(d.x) + std::abs(d.z) == 3 && ctx.props(dest_.above(2)).fullCube &&
+            std::hypot(pos.x - dest_.x - 0.5, pos.z - dest_.z - 0.5) < 0.87 &&
+            pos.y >= landingY - 0.02 && std::hypot(velocity.x, velocity.z) < 0.06)
+            finishingOverhang_ = true;
+        if (finishingOverhang_) {
+            if (ctx.playerFeet() == dest_ && ctx.player.onGround()) return state.setStatus(MovementStatus::Success);
+            if (pos.y < landingY - 0.1) return state.setStatus(MovementStatus::Unreachable);
+            const float yaw = static_cast<float>(std::atan2(-d.x, d.z) * 180 / std::numbers::pi);
+            pointAt(yaw);
+            return state.setInput(Input::MoveForward, true);
+        }
         if (tick_ < route_->inputs.size()) {
+            if (d.y == 1 && !ctx.props(src_.below()).isCandle()) {
+                const double distance = std::max(std::abs(pos.x - src_.x - 0.5), std::abs(pos.z - src_.z - 0.5));
+                const bool clearOfLip = distance >= 0.802;
+                // The plan assumes a fixed run-up speed. A correction from the game
+                // can put the body a tick either side of the edge at takeoff.
+                if (clearOfLip && tick_ + 1 < route_->inputs.size() && route_->inputs[tick_ + 1].jump)
+                    ++tick_;
+                if (!clearOfLip && route_->inputs[tick_].jump && tick_ > 0) {
+                    if (++extraRunupTicks_ > 3) return state.setStatus(MovementStatus::Unreachable);
+                    pointAt(route_->inputs[tick_ - 1].yaw);
+                    return state.setInput(Input::MoveForward, true).setInput(Input::Sprint, true);
+                }
+            }
             const auto& input = route_->inputs[tick_];
             pointAt(route_->inputs[std::min(tick_ + 1, route_->inputs.size() - 1)].yaw);
             state.setInput(Input::MoveForward, input.forward);
@@ -1406,18 +1469,23 @@ protected:
 private:
     mutable std::optional<movement_costs::CornerJump> route_;
     bool playing_ = false;
+    bool finishingOverhang_ = false;
+    int extraRunupTicks_ = 0;
     std::size_t tick_ = 0;
 };
 
 class MovementParkourShulker : public Movement {
 public:
     MovementParkourShulker(BlockPos src, BlockPos dest) : Movement(MovementType::ParkourShulker, src, dest, {}, std::nullopt) {}
+    ~MovementParkourShulker() override { closeBox(); }
 
     bool safeToCancel(ExecContext&) const override { return phase_ == Phase::Align; }
     void reset() override {
+        closeBox();
         Movement::reset();
         phase_ = Phase::Align;
         phaseTicks_ = 0;
+        readyTicks_ = supportedTicks_ = 0;
     }
 
 protected:
@@ -1439,13 +1507,19 @@ protected:
         const BlockPos upper = lower.above();
         const auto d = dest_ - src_;
         const float heading = yawTo(d.x, d.z);
-        auto advance = [&](Phase phase) { phase_ = phase; phaseTicks_ = 0; };
+        const bool facingBox = std::abs(std::remainder(player.rotation().yaw - heading, 360.f)) <= 12;
+        auto advance = [&](Phase phase) { phase_ = phase; phaseTicks_ = readyTicks_ = supportedTicks_ = 0; };
         auto abort = [&]() -> MovementState& {
-            if (player.ownedContainerReady()) player.closeOwnedContainer();
+            closeBox();
             return state.setStatus(MovementStatus::Unreachable);
         };
-        if (++phaseTicks_ > (phase_ == Phase::Align ? 85 : 24) ||
+        const bool opening = phase_ == Phase::LowerOpen || phase_ == Phase::UpperOpen;
+        if (++phaseTicks_ > (phase_ == Phase::Align ? 85 : opening ? 60 : 24) ||
             p.y < src_.y - 0.1 || calculateCost(ctx.calc) >= COST_INF) return abort();
+        if (opening) {
+            if (player.ownedContainerReady()) ++readyTicks_;
+            else if (readyTicks_ || player.containerOpen()) return abort();
+        }
         state.setTarget({Rotation{heading, 0}, false});
         switch (phase_) {
             case Phase::Align: {
@@ -1462,17 +1536,20 @@ protected:
                 }
                 if (player.containerOpen()) return abort();
                 if (std::abs(std::remainder(player.rotation().yaw - heading, 360.f)) <= 3 &&
-                    player.openContainerAt(lower)) advance(Phase::LowerOpen);
+                    player.openContainerAt(lower)) {
+                    boxOwner_ = &player;
+                    advance(Phase::LowerOpen);
+                }
                 break;
             }
             case Phase::LowerOpen:
-                if (phaseTicks_ >= 12 && player.ownedContainerReady()) {
-                    player.closeOwnedContainer();
+                if (readyTicks_ >= 12) {
+                    closeBox();
                     advance(Phase::LowerClosing);
                 }
                 break;
             case Phase::LowerClosing:
-                if (player.containerOpen()) break;
+                if (player.containerOpen() || !facingBox) break;
                 state.setInput(Input::Jump, true);
                 advance(Phase::DoubleJump);
                 break;
@@ -1482,21 +1559,29 @@ protected:
                     state.setInput(Input::MoveForward, ctx.playerFeet() != dest_);
                     break;
                 }
-                if (p.y > src_.y + 2.10 && v.y > 0 && player.openContainerAt(upper)) {
+                // Start opening on the second ascent. Waiting until the apex leaves too
+                // little time for the lid to extend when the game processes ticks in pairs.
+                if (d.y == 3 && p.y > src_.y + 1.72 && v.y > 0 && !player.containerOpen() && player.openContainerAt(upper)) {
+                    boxOwner_ = &player;
                     advance(Phase::UpperOpen);
                     break;
                 }
                 state.setInput(Input::Jump, true).setInput(Input::MoveForward, true);
                 break;
             case Phase::UpperOpen:
-                if (phaseTicks_ >= 7 && player.ownedContainerReady() && p.y <= src_.y + 2.06) {
-                    if (p.y < src_.y + 1.84) return abort();
-                    player.closeOwnedContainer();
+                if (p.y < src_.y + 1.84 && v.y <= 0) return abort();
+                // The snapshot contains the closed box. Its extended lid supports the feet
+                // in the neighbouring air cell, where the ordinary onGround() test is false.
+                if (readyTicks_ && std::abs(p.y - (src_.y + 2)) < 0.025 && v.y <= 0.01 && v.y >= -0.09)
+                    ++supportedTicks_;
+                else supportedTicks_ = 0;
+                if (readyTicks_ >= 7 && supportedTicks_ >= 2) {
+                    closeBox();
                     advance(Phase::UpperClosing);
                 }
                 break;
             case Phase::UpperClosing:
-                if (player.containerOpen()) break;
+                if (player.containerOpen() || !facingBox) break;
                 advance(Phase::FinalJump);
                 [[fallthrough]];
             case Phase::FinalJump:
@@ -1515,8 +1600,133 @@ private:
         return static_cast<float>(std::atan2(-x, z) * 180 / std::numbers::pi);
     }
     enum class Phase { Align, LowerOpen, LowerClosing, DoubleJump, UpperOpen, UpperClosing, FinalJump };
+    void closeBox() {
+        if (boxOwner_) boxOwner_->closeOwnedContainer();
+        boxOwner_ = nullptr;
+    }
     Phase phase_ = Phase::Align;
-    int phaseTicks_ = 0;
+    int phaseTicks_ = 0, readyTicks_ = 0, supportedTicks_ = 0;
+    PlayerContext* boxOwner_ = nullptr;
+};
+
+// Each lid must catch the jump while the box screen is open. The next target is
+// selected only once both the lid height and a resting vertical speed agree.
+class MovementShulkerWall : public Movement {
+public:
+    MovementShulkerWall(BlockPos src, BlockPos dest) : Movement(MovementType::ShulkerWall, src, dest, {}, {}) {}
+    ~MovementShulkerWall() override { closeBox(); }
+    bool safeToCancel(ExecContext &) const override { return phase_ == Phase::Align; }
+    void reset() override {
+        closeBox();
+        Movement::reset();
+        route_.reset();
+        refreshValidPositions();
+        index_ = 0;
+        enter(Phase::Align);
+    }
+
+protected:
+    std::unordered_set<BlockPos> calculateValidPositions() const override {
+        std::unordered_set<BlockPos> positions{src_, dest_};
+        if (route_)
+            for (auto box : route_->boxes)
+                for (int y = 0; y <= 2; ++y) positions.insert(box.offset(route_->outward).above(y));
+        return positions;
+    }
+
+    MovementState &updateState(ExecContext &ctx, MovementState &state) override {
+        Movement::updateState(ctx, state);
+        if (state.status != MovementStatus::Running) return state;
+        if (!route_) {
+            route_ = movement_costs::shulkerWallTo(ctx.calc, src_, dest_);
+            if (!route_) return state.setStatus(MovementStatus::Unreachable);
+            refreshValidPositions();
+        }
+        auto &player = ctx.player;
+        const auto p = player.position(), v = player.velocity();
+        const auto n = offsetOf(route_->outward);
+        const bool final = index_ == route_->boxes.size();
+        const BlockPos target = final ? dest_ : route_->boxes[index_];
+        const double height = final ? dest_.y : target.y + 1;
+        if (++ticks_ > (phase_ == Phase::Align || phase_ == Phase::Catch ? 80 : 28) || p.y < height - 1.10 ||
+            getCost() >= COST_INF) {
+            closeBox();
+            return state.setStatus(MovementStatus::Unreachable);
+        }
+        const double tx = target.x + 0.5 + (final ? 0 : n.x * 0.86);
+        const double tz = target.z + 0.5 + (final ? 0 : n.z * 0.86);
+        auto aim = [&](double dx, double dz) {
+            const float yaw = static_cast<float>(std::atan2(-dx, dz) * 180 / std::numbers::pi);
+            state.setTarget({Rotation{yaw, 0}, false});
+            return std::abs(std::remainder(player.rotation().yaw - yaw, 360.f)) < 12;
+        };
+        if (phase_ == Phase::Align) {
+            const auto first = target.offset(route_->outward) - src_;
+            const double dx = src_.x + 0.5 + 0.29 * first.x - 0.12 * n.x - p.x;
+            const double dz = src_.z + 0.5 + 0.29 * first.z - 0.12 * n.z - p.z;
+            if (!player.onGround()) return state;
+            if (std::hypot(dx, dz) > 0.09) {
+                const double ax = dx - 2.2 * v.x, az = dz - 2.2 * v.z;
+                if (aim(ax, az) && std::hypot(ax, az) > 0.07)
+                    state.setInput(Input::Sneak, true).setInput(Input::MoveForward, true);
+                return state;
+            }
+            if (std::hypot(v.x, v.z) > 0.025) return state;
+            enter(Phase::Launch);
+        }
+        if (phase_ == Phase::Launch) {
+            if (player.containerOpen() || !aim(tx - p.x, tz - p.z)) return state;
+            state.setInput(Input::Jump, true).setInput(Input::MoveForward, true);
+            enter(Phase::Flight);
+            return state;
+        }
+        if (phase_ == Phase::Catch) {
+            if (player.ownedContainerReady())
+                ++readyTicks_;
+            else if (readyTicks_ || player.containerOpen()) {
+                closeBox();
+                return state.setStatus(MovementStatus::Unreachable);
+            }
+            if (readyTicks_ && std::abs(p.y - height) < 0.025 && v.y >= -0.09 && v.y <= 0.01)
+                ++contact_;
+            else
+                contact_ = 0;
+            if (readyTicks_ >= 7 && contact_ >= 2) {
+                closeBox();
+                ++index_;
+                enter(Phase::Launch);
+            }
+            return state;
+        }
+        if (final && ctx.playerFeet() == dest_ && player.onGround() && std::abs(p.y - height) < 0.035)
+            return state.setStatus(MovementStatus::Success);
+        const double dx = tx - p.x, dz = tz - p.z;
+        if (!final && p.y >= height - 0.02 && std::abs(dx * n.x + dz * n.z) < 0.42 &&
+            std::abs(-dx * n.z + dz * n.x) < 0.75 && !player.containerOpen() && player.openContainerAt(target)) {
+            owner_ = &player;
+            enter(Phase::Catch);
+            return state;
+        }
+        const double ax = dx - 2 * v.x, az = dz - 2 * v.z;
+        if (aim(ax, az) && std::hypot(ax, az) > 0.08) state.setInput(Input::MoveForward, true);
+        return state;
+    }
+
+private:
+    enum class Phase { Align, Launch, Flight, Catch };
+    void enter(Phase phase) {
+        phase_ = phase;
+        ticks_ = readyTicks_ = contact_ = 0;
+    }
+    void closeBox() {
+        if (owner_) owner_->closeOwnedContainer();
+        owner_ = nullptr;
+    }
+    std::optional<movement_costs::ShulkerWall> route_;
+    PlayerContext *owner_ = nullptr;
+    Phase phase_ = Phase::Align;
+    std::size_t index_ = 0;
+    int ticks_ = 0, readyTicks_ = 0, contact_ = 0;
 };
 
 // ===========================================================================
@@ -1845,9 +2055,19 @@ protected:
                 return state;
             }
             case Phase::Hop:
-                // hold the jump: we jump again the very tick we land
-                state.setInput(Input::MoveForward, true).setInput(Input::Sprint, true).setInput(Input::Jump, true);
-                if (ground) phase_ = Phase::Jump;
+                state.setInput(Input::MoveForward, true).setInput(Input::Sprint, true);
+                if (ground) {
+                    // A side wall can take away the run-up momentum after the
+                    // first jump. Check the observed touchdown before committing.
+                    const double landing = along + flatHop(motion).landingStart;
+                    if (landing < kGapEnd - 0.25 || landing > kGapEnd + 1.25) {
+                        phase_ = Phase::Brake;
+                        return state.setInput(Input::MoveForward, false).setInput(Input::Sprint, false)
+                                    .setInput(Input::Sneak, true).setInput(Input::MoveBack, true);
+                    }
+                    state.setInput(Input::Jump, true);
+                    phase_ = Phase::Jump;
+                }
                 return state;
             case Phase::Jump:
                 state.setInput(Input::MoveForward, true).setInput(Input::Sprint, true);
@@ -1964,6 +2184,7 @@ std::unique_ptr<Movement> Movement::create(const MovementSpec& spec) {
         case MovementType::Parkour: m = std::make_unique<MovementParkour>(spec.src, spec.dest); break;
         case MovementType::ParkourCorner: m = std::make_unique<MovementParkourCorner>(spec.src, spec.dest); break;
         case MovementType::ParkourShulker: m = std::make_unique<MovementParkourShulker>(spec.src, spec.dest); break;
+        case MovementType::ShulkerWall: m = std::make_unique<MovementShulkerWall>(spec.src, spec.dest); break;
         case MovementType::EdgeWalk: m = std::make_unique<MovementEdgeWalk>(spec.src, spec.dest); break;
         case MovementType::LadderHop: m = std::make_unique<MovementLadderHop>(spec.src, spec.dest); break;
         case MovementType::LadderShimmy: m = std::make_unique<MovementLadderShimmy>(spec.src, spec.dest); break;

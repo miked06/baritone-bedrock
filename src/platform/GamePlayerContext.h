@@ -32,7 +32,7 @@ public:
             ownedInventory_ = nullptr;
             inventoryClosedAt_ = 0;
             disconnectRequested_ = false;
-            ownedContainer_ = nullptr; containerOpening_.reset(); transfer_.reset(); containerClosing_ = false;
+            ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerOpening_.reset(); transfer_.reset(); containerClosing_ = false;
             craft_.reset(); craftState_ = baritone::TransferState::Idle; craftError_.clear();
             repair_.reset(); repairState_ = baritone::TransferState::Idle;
         }
@@ -104,6 +104,7 @@ public:
     bool isGliding() const override;
     bool isFlying() const override;
     bool isCreative() const override;
+    bool isAdventure() const override;
     bool useHeldItem() override;
     void useHeldItemWhenTargeting() override;
     // From the response hook: the server's answer to an inventory request.
@@ -130,6 +131,7 @@ private:
     sdk::Level* level_ = nullptr;
     bool actOnEntity(uint64_t id, bool attack);
     void* ownedContainer_ = nullptr;
+    std::optional<baritone::BlockPos> ownedContainerPos_;
     std::optional<std::pair<baritone::BlockPos, uint64_t>> containerOpening_;
     bool containerClosing_ = false;
     struct Transfer {
