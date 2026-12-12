@@ -494,6 +494,27 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
 void GamePlayerContext::closeOwnedContainer() {
     if (containerOpening_ || ownedContainerReady()) containerClosing_ = true;
 }
+void GamePlayerContext::closeOpenContainer() {
+    void* manager = player_ ? player_->containerManager() : nullptr;
+    if (!manager) {
+        containerCloseRequested_ = false;
+        return;
+    }
+    // Never interrupt a bot-managed transfer/craft/repair or a screen that is
+    // still opening/closing; the normal owned-container flow handles those.
+    if (inventoryMovePending()) return;
+    if (containerCloseRequested_ && tick_ - containerCloseRequestedAt_ < 60) return;
+    player_->closeInventory();
+    inventoryClosedAt_ = tick_;
+    containerCloseRequested_ = true;
+    containerCloseRequestedAt_ = tick_;
+    // This generic close supersedes any pending owned-container close for the
+    // same screen, so advanceContainer() does not queue a second scene pop.
+    if (ownedContainer_ == manager) { ownedContainer_ = nullptr; ownedContainerPos_.reset(); }
+    containerOpening_.reset();
+    containerClosing_ = false;
+    logger::info("Closed the open inventory/container so Baritone can continue");
+}
 std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
     std::vector<baritone::ContainerSlot> result;
     if (!player_ || !containerOpen()) return result;
@@ -612,6 +633,7 @@ void GamePlayerContext::advanceCraft() {
     for (int id : step.requests) pending.responses.emplace(id, -1);
 }
 void GamePlayerContext::advanceContainer() {
+    if (!player_->containerManager()) containerCloseRequested_ = false;
     if (repair_) {
         const bool rejected = std::ranges::any_of(repair_->responses, [](const auto& r) { return r.second > 0; });
         const bool accepted = std::ranges::all_of(repair_->responses, [](const auto& r) { return r.second == 0; });

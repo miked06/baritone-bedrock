@@ -6,31 +6,32 @@
 // Image-relative addresses are selected in core/NativeProfiles.inc.
 namespace offsets {
 
-// Platform_GameCore global -> object with Platform_GameCore* at +0x8
-inline constexpr std::ptrdiff_t WinMain_platform = 0x8;
+// Platform_GameCore global -> object with Platform_GameCore* at +0x18 (was +0x8 up to 26.65)
+inline constexpr std::ptrdiff_t WinMain_platform = 0x18;
 inline constexpr std::ptrdiff_t Platform_gameHolder = 0x118;
 inline constexpr std::ptrdiff_t GameHolder_minecraftGame = 0x48;
 // std::map<uint8_t, {void*, void*, shared_ptr<ClientInstance>}>
-inline constexpr std::ptrdiff_t MinecraftGame_clientInstances = 0x9D0;
+inline constexpr std::ptrdiff_t MinecraftGame_clientInstances = 0x9F8;
 
 inline constexpr std::ptrdiff_t MinecraftGame_cursorGrabbed = 0x1F8;  // bool
 
-inline constexpr std::ptrdiff_t ClientInstance_minecraftGame = 0x1C8;
+inline constexpr std::ptrdiff_t ClientInstance_minecraftGame = 0x1D0;
 inline constexpr std::size_t ClientInstance_vt_getRegion = 0x1D;
 inline constexpr std::size_t ClientInstance_vt_getLocalPlayer = 0x1E;
 inline constexpr std::size_t ClientInstance_vt_requestLeaveGameAsync = 0xD;
-inline constexpr std::ptrdiff_t ClientInstance_guiData = 0x668;
+inline constexpr std::ptrdiff_t ClientInstance_guiData = 0x678;
+inline constexpr std::ptrdiff_t ClientInstance_sceneStack = 0x5F8;  // ISceneStack*
 
 inline constexpr std::ptrdiff_t Actor_entityContext = 0x8;
 inline constexpr std::ptrdiff_t Actor_dimension = 0x1F0;  // std::shared_ptr<Dimension>
-inline constexpr std::ptrdiff_t Actor_stateVector = 0x240;
-inline constexpr std::ptrdiff_t Actor_aabbShape = 0x248;
-inline constexpr std::ptrdiff_t Actor_rotation = 0x250;
+inline constexpr std::ptrdiff_t Actor_stateVector = 0x248;
+inline constexpr std::ptrdiff_t Actor_aabbShape = 0x250;
+inline constexpr std::ptrdiff_t Actor_rotation = 0x258;
 
-inline constexpr std::ptrdiff_t Player_supplies = 0x5E0;  // PlayerInventory*
-inline constexpr std::ptrdiff_t Player_gameMode = 0xAC8;
-inline constexpr std::ptrdiff_t Player_name = 0xBE8;  // std::string
-inline constexpr std::ptrdiff_t Player_containerManager = 0x5C8;  // shared_ptr<ContainerManagerModel>
+inline constexpr std::ptrdiff_t Player_supplies = 0x5F8;  // PlayerInventory*
+inline constexpr std::ptrdiff_t Player_gameMode = 0xAE0;
+inline constexpr std::ptrdiff_t Player_name = 0xC00;  // std::string
+inline constexpr std::ptrdiff_t Player_containerManager = 0x5E0;  // shared_ptr<ContainerManagerModel>
 inline constexpr std::size_t Player_vt_sendNetworkPacket = 0xE4;
 inline constexpr std::size_t Player_vt_deleteContainerManager = 0xDC;
 inline constexpr std::ptrdiff_t LocalPlayer_containerCloseInfo = 0xEEC;  // {int8 type, bool close}
@@ -43,12 +44,12 @@ inline constexpr std::ptrdiff_t MovementAbilities_flags = 0x4;  // bit 0: flying
 inline constexpr std::size_t ItemStack_size = 0x98;       // vtable at +0, virtual destructor first
 
 // Server-authoritative inventory (ItemStackRequest), see sdk::sendInventoryMove
-inline constexpr std::ptrdiff_t Player_itemStackNetManager = 0xAE0;          // ItemStackNetManagerClient*
+inline constexpr std::ptrdiff_t Player_itemStackNetManager = 0xAF8;          // ItemStackNetManagerClient*
 inline constexpr std::ptrdiff_t ItemStackNetManager_enabled = 0x9;           // bool
 inline constexpr std::ptrdiff_t ItemStackNetManager_currentRequest = 0x68;   // unique_ptr<ItemStackRequestData>
 inline constexpr std::ptrdiff_t ItemStackNetManager_requestQueue = 0x70;
 inline constexpr std::ptrdiff_t ItemStack_userData = 0x10;     // CompoundTag* (Damage, ench...)
-inline constexpr std::ptrdiff_t Item_maxDamage = 0x150;        // short, Item vtable 0x24 getMaxDamage
+inline constexpr std::ptrdiff_t Item_maxDamage = 0x158;        // short, Item vtable 0x24 getMaxDamage
 inline constexpr std::ptrdiff_t Item_maxStackSize = 0xA8;      // byte, getter RVA 0x176E30 / vtable slot 100
 inline constexpr std::ptrdiff_t ItemStack_netIdVariant = 0x80;               // ItemStackNetIdVariant (0x18 bytes)
 inline constexpr std::size_t ItemStackRequestTransfer_size = 0x68;
@@ -83,12 +84,13 @@ inline constexpr std::ptrdiff_t BlockSource_maxHeight = 0x38;   // int16
 inline constexpr std::ptrdiff_t BlockSource_minHeight = 0x3A;   // int16
 
 inline constexpr std::ptrdiff_t Block_legacy = 0x68;
-inline constexpr std::ptrdiff_t Block_serializationId = 0xF0;  // CompoundTag {name, states, version}
-inline constexpr std::ptrdiff_t BlockLegacy_namespacedId = 0xE0;  // HashedString
+inline constexpr std::ptrdiff_t Block_serializationId = 0xF8;  // CompoundTag {name, states, version}
+inline constexpr std::ptrdiff_t BlockLegacy_namespacedId = 0xE8;  // HashedString
 
-inline constexpr std::ptrdiff_t Item_namespacedId = 0x120;  // HashedString
+inline constexpr std::ptrdiff_t Item_namespacedId = 0x128;  // HashedString
 
 inline constexpr std::ptrdiff_t Dimension_name = 0x20;
+inline constexpr std::ptrdiff_t Dimension_blockSource = 0xF0;  // BlockSource* member (26.70)
 
 inline constexpr std::ptrdiff_t Level_levelData = 0x90;      // std::shared_ptr<LevelData>
 inline constexpr std::ptrdiff_t LevelData_levelName = 0x2B0;  // std::string

@@ -4,7 +4,7 @@ First, check `%LOCALAPPDATA%\BaritoneBedrock\log.txt`: every command, error and 
 
 ## The DLL does not load / nothing happens
 
-- **Check your game version.** The current release supports Minecraft Bedrock **26.65** for Windows (package `1.26.6501.0`). The DLL logs the detected package and rejects unsupported builds. Missing or ambiguous signatures also prevent startup. You can see your game version at the bottom of Minecraft's main menu.
+- **Check your game version.** The current release supports Minecraft Bedrock **26.70** for Windows (package `1.26.7001.0`). The DLL logs the detected package and rejects unsupported builds. Missing or ambiguous signatures also prevent startup. You can see your game version at the bottom of Minecraft's main menu.
 - **Inject into the right process**: `Minecraft.Windows.exe`.
 - **Antivirus**: DLL injectors and injected DLLs are often flagged. Build the DLL yourself if you prefer (see [BUILDING.md](BUILDING.md)).
 - **Admin rights**: if Minecraft runs as administrator, the injector must too. Running both normally is best.

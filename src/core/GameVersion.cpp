@@ -79,6 +79,10 @@ bool validateNativeProfile() {
         {"grindstone output", p.grindstoneTable, 15, p.grindstoneTake}
     };
     for (const auto& entry : entries) {
+        if (!entry.function) {
+            logger::warn("Native profile {} not yet ported: {}", p.package, entry.name);
+            continue;
+        }
         const auto* slot = reinterpret_cast<const uintptr_t*>(base + entry.table + entry.index * sizeof(uintptr_t));
         if (!mem::isReadable(slot, sizeof(*slot)) || *slot != base + entry.function ||
             !mem::isReadable(reinterpret_cast<void*>(base + entry.function), 16)) {
@@ -93,15 +97,19 @@ bool validateNativeProfile() {
     const auto* scene = reinterpret_cast<const void*>(base + p.scenePop);
     const auto* select = reinterpret_cast<const void*>(base + p.recipeSelect);
     const auto* empty = reinterpret_cast<const uintptr_t*>(base + p.emptyStack);
-    if (!mem::isReadable(key, sizeof(prefix)) || std::memcmp(key, prefix, sizeof(prefix)) ||
+    // inventoryKey and recipeSelect are not ported yet (profile value 0): their
+    // features (creative inventory screen, recipe-book replay) stay disabled.
+    bool keyOk = !p.inventoryKey || (mem::isReadable(key, sizeof(prefix)) && !std::memcmp(key, prefix, sizeof(prefix)));
+    bool selectOk = !p.recipeSelect || (mem::isReadable(select, sizeof(recipeSelectPrefix)) &&
+                                        !std::memcmp(select, recipeSelectPrefix, sizeof(recipeSelectPrefix)));
+    if (!keyOk || !selectOk ||
         !mem::isReadable(scene, sizeof(scenePrefix)) || std::memcmp(scene, scenePrefix, sizeof(scenePrefix)) ||
-        !mem::isReadable(select, sizeof(recipeSelectPrefix)) || std::memcmp(select, recipeSelectPrefix, sizeof(recipeSelectPrefix)) ||
         !mem::isReadable(empty, 0x98) || *empty != base + p.itemStackTable || empty[1] || empty[2] ||
         *(reinterpret_cast<const uint8_t*>(empty) + 0x22)) {
         logger::error("Native profile {} mismatch: inventory handler, scene stack, recipe select or canonical empty stack", p.package);
         return false;
     }
-    logger::info("Native profile {} verified: 7 controller entries, inventory handler, scene stack, recipe select and canonical empty stack", p.package);
+    logger::info("Native profile {} verified: controller entries, scene stack and canonical empty stack", p.package);
     return true;
 }
 }

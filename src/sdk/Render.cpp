@@ -14,8 +14,10 @@ namespace {
 
 constexpr std::ptrdiff_t kScreenContext_shaderColor = 0x30;  // MeshContext.currentShaderColor; +0x38 is currentShaderDarkColor
 constexpr std::ptrdiff_t kScreenContext_tessellator = 0xB0;
-constexpr std::ptrdiff_t kLevelRenderer_player = 0x480;      // LevelRendererPlayer*
-constexpr std::ptrdiff_t kLevelRendererPlayer_origin = 0x658;
+// 26.70: both moved by +8 (renderLevel loads the player at +0x488 and reads the
+// camera vectors at +0x654/+0x660; live probes show both hold the camera position).
+constexpr std::ptrdiff_t kLevelRenderer_player = 0x488;      // LevelRendererPlayer*
+constexpr std::ptrdiff_t kLevelRendererPlayer_origin = 0x660;
 
 // HashedString's hash: FNV offset/prime, multiply then xor (FNV-1, not FNV-1a).
 uint64_t hashedStringHash(const std::string& s) {

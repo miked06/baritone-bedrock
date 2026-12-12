@@ -33,6 +33,7 @@ SubTickFn g_subTick = nullptr;
 
 void __fastcall subTick(void* level) {
     hooks::Guard guard;
+    sdk::g_tickLevel = static_cast<sdk::Level*>(level);
     safe::run("tick", [level] { Bot::get().onTick(level); });
     g_subTick(level);
 }
@@ -163,14 +164,16 @@ void __fastcall handleResponse(void* manager, const void* responses) {
 // while the button is held, not on the press itself ----
 using MouseInputFn = bool(__fastcall*)(void*, void*, void*);
 MouseInputFn g_mouseInput = nullptr;
+// 26.70: feed gained a uint32 parameter before forceMotionless (9 args total).
 using FeedFn = void(__fastcall*)(void* device, char button, char state, short x, short y, short dx, short dy,
-                                 bool forceMotionless);
+                                 unsigned int extra, bool forceMotionless);
 FeedFn g_feed = nullptr;
 std::atomic<bool> g_captureSelection{false};
 std::mutex g_selectionMutex;
 std::deque<SelectionClick> g_selectionClicks;
 
-void __fastcall feedMouse(void* device, char button, char state, short x, short y, short dx, short dy, bool forceMotionless) {
+void __fastcall feedMouse(void* device, char button, char state, short x, short y, short dx, short dy,
+                          unsigned int extra, bool forceMotionless) {
     hooks::Guard guard;
     bool consumed = false;
     safe::run("click selection input", [&] {
@@ -182,7 +185,7 @@ void __fastcall feedMouse(void* device, char button, char state, short x, short 
         if (g_selectionClicks.size() < 32) g_selectionClicks.push_back({button, state != 0});
         consumed = true;
     });
-    if (!consumed) g_feed(device, button, state, x, y, dx, dy, forceMotionless);
+    if (!consumed) g_feed(device, button, state, x, y, dx, dy, extra, forceMotionless);
 }
 
 std::atomic<int> g_clickRequest{0};  // mouse button to click (2 = right), 0 = none
@@ -218,21 +221,21 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
         if (GetTickCount64() < g_holdUseUntil.load()) {
             if (g_pressedButton == 2) return;
             if (!g_pressedButton) {
-                feed(device, 2, 1, x, y, 0, 0, false);
+                feed(device, 2, 1, x, y, 0, 0, 0, false);
                 g_pressedButton = 2; g_pressedAt = GetTickCount64(); return;
             }
         }
         if (g_pressedButton) {
             if (GetTickCount64() - g_pressedAt < kClickHoldMs) return;
-            feed(device, static_cast<char>(g_pressedButton), 0, x, y, 0, 0, false);
+            feed(device, static_cast<char>(g_pressedButton), 0, x, y, 0, 0, 0, false);
             g_pressedButton = 0;
         } else if (int button = g_clickRequest.exchange(0)) {
-            feed(device, static_cast<char>(button), 1, x, y, 0, 0, false);
+            feed(device, static_cast<char>(button), 1, x, y, 0, 0, 0, false);
             g_pressedButton = button;
             g_pressedAt = GetTickCount64();
         } else if (GetTickCount64() < g_autoUseUntil && targetingBlock()) {
             // checked every frame: the first frame a block comes within reach (water bucket clutch)
-            feed(device, 2, 1, x, y, 0, 0, false);
+            feed(device, 2, 1, x, y, 0, 0, 0, false);
             g_pressedButton = 2;
             g_pressedAt = GetTickCount64();
             logger::debug("auto use: right click on the targeted block");

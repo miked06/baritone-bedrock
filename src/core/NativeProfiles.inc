@@ -1,5 +1,5 @@
 // Package, crafting (table, place, discard, recipe select, slot tap), anvil (table, preview, take),
 // grindstone (table, preview, take), inventory key, scene pop, empty stack and its table.
-PROFILE("1.26.6501.0", 0xF1B6660, 0x3A4C250, 0x3A282E0, 0x5029980, 0x3A47BB0,
-        0xF49B510, 0xCC9EDC0, 0xCC9CFE0,
-        0xF499D00, 0xCC59F80, 0xCC5A520, 0x657E800, 0x56C380, 0x1293DE90, 0xEFFBE80)
+PROFILE("1.26.7003.0", 0x105CDF90, 0x7E2D450, 0x65A8160, 0x0, 0x7E28FC0,
+        0x105CCA80, 0x7DF0910, 0x7DEEA00,
+        0x105CD4A0, 0x7E04BA0, 0x7E05140, 0x0, 0xED29B0, 0x139E6698, 0x103DDE50)

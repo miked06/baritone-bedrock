@@ -52,10 +52,8 @@ std::shared_ptr<CachedChunk> CachedChunk::pack(const ChunkData& chunk, int minY,
     std::vector<int8_t> typeOf(registry.size(), -1);
     std::vector<int8_t> trackedOf(registry.size(), -1);
     auto info = [&](StateId id) -> std::pair<PathingBlockType, bool> {
-        if (id >= typeOf.size()) {
-            typeOf.resize(id + 1, -1);
-            trackedOf.resize(id + 1, -1);
-        }
+        // Guard against corrupt ids in chunk data: never size vectors from them.
+        if (id >= registry.size()) return {PathingBlockType::Air, false};
         if (typeOf[id] < 0) {
             const BlockProps& p = registry.props(id);
             typeOf[id] = static_cast<int8_t>(pathingTypeOf(p));

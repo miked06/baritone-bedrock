@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/miked06/baritone-bedrock/actions/workflows/build.yml"><img alt="Build" src="https://github.com/miked06/baritone-bedrock/actions/workflows/build.yml/badge.svg"></a>
   <a href="COPYING.LESSER"><img alt="License: LGPL-3.0" src="https://img.shields.io/badge/license-LGPL--3.0-blue.svg"></a>
-  <img alt="Minecraft Bedrock 26.65" src="https://img.shields.io/badge/Minecraft%20Bedrock-26.65-green.svg">
+  <img alt="Minecraft Bedrock 26.70" src="https://img.shields.io/badge/Minecraft%20Bedrock-26.70-green.svg">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg">
   <img alt="C++23" src="https://img.shields.io/badge/C%2B%2B-23-orange.svg">
 </p>
@@ -25,7 +25,7 @@
 Baritone Bedrock runs in Minecraft Bedrock for Windows. Use chat commands to navigate and automate in-game tasks. The optional Windows control panel shows the bot's status and a map of the area around the player.
 
 > [!IMPORTANT]
-> **Supported game version: Minecraft Bedrock 26.65 for Windows** (package `1.26.6501.0`).
+> **Supported game version: Minecraft Bedrock 26.70 for Windows** (package `1.26.7001.0`).
 > The DLL checks the package version before installing hooks and refuses unsupported builds. Other versions need updated signatures, offsets and calling conventions (see [Updating to a new game version](docs/DEVELOPMENT.md#updating-to-a-new-game-version)).
 
 > [!WARNING]
@@ -51,7 +51,7 @@ Baritone Bedrock runs in Minecraft Bedrock for Windows. Use chat commands to nav
 ### Requirements
 
 - Windows 10 or 11, x64.
-- Minecraft Bedrock **26.65** (the Microsoft Store / Xbox app version).
+- Minecraft Bedrock **26.70** (the Microsoft Store / Xbox app version).
 - A compatible DLL injector.
 
 ### Install

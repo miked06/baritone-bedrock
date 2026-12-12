@@ -214,10 +214,10 @@ bool canReturnCraftGrid(const Models& models, const Inventory& inventory) {
 void* craftingScreenController(void* manager) {
     constexpr std::ptrdiff_t sceneView = 0x40, viewController = 0x40, elementSize = 32, elementScene = 8;
     auto* client = ClientInstance::get();
-    auto* stack = client ? mem::member<void*>(client, 0x5E8) : nullptr;
+    auto* stack = client ? mem::member<void*>(client, offsets::ClientInstance_sceneStack) : nullptr;
     if (!mem::isReadable(stack, 0x40)) return nullptr;
-    const auto begin = mem::member<uintptr_t>(stack, 0x18);
-    const auto end = mem::member<uintptr_t>(stack, 0x20);
+    const auto begin = mem::member<uintptr_t>(stack, 0x20);
+    const auto end = mem::member<uintptr_t>(stack, 0x28);
     if (!begin || end <= begin) return nullptr;
     const auto bytes = end - begin;
     if (bytes % elementSize || bytes > elementSize * 32 ||

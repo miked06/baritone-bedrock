@@ -122,6 +122,8 @@ public:
     virtual bool ownedContainerReady() const { return false; }
     virtual bool openContainerAt(BlockPos) { return false; }
     virtual void closeOwnedContainer() {}
+    // Close the currently open inventory/container screen, whoever opened it.
+    virtual void closeOpenContainer() {}
     virtual std::vector<ContainerSlot> containerSlots() const { return {}; }
     virtual bool transferContainerItem(const ContainerSlot&, const ContainerSlot&, int) { return false; }
     virtual TransferState transferState() const { return TransferState::Idle; }

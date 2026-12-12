@@ -710,7 +710,17 @@ void Bot::runTestAction() {
 
 void Bot::applyOutput(const baritone::MovementState& out, bool active) {
     // A process may request an inventory move during this very tick.
-    if (!active || player_.containerOpen() || player_.inventoryScreenPending()) {
+    if (!active || player_.inventoryScreenPending()) {
+        if (controlling_) releaseControl();
+        return;
+    }
+    if (player_.containerOpen()) {
+        // A screen left open by the player (inventory, chest, crafting, ...)
+        // must not stall a movement process forever: Baritone closes it
+        // itself, then resumes once the game has popped the scene. Bot-owned
+        // transfers/crafts are left alone (inventoryMovePending) — their
+        // processes return no movement input while they run.
+        if (!player_.inventoryMovePending()) player_.closeOpenContainer();
         if (controlling_) releaseControl();
         return;
     }

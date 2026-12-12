@@ -1,5 +1,7 @@
 #include "platform/BlockClassifier.h"
 
+#include "memory/Memory.h"
+
 #include <array>
 #include <optional>
 #include <string_view>
@@ -247,9 +249,16 @@ BlockProps classifyBlock(const std::string& fullName, const sdk::nbt::CompoundTa
     BlockProps p = classifyByName(fullName, states);
     if (states) {
         for (const auto& [key, value] : states->tags) {
+            // Guard against corrupt game-side keys: never copy unbounded strings.
+            if (key.size() > 64 || (!key.empty() && !mem::isReadable(key.data(), key.size()))) continue;
             p.stateTypes.emplace_back(key, static_cast<uint8_t>(value.type()));
             switch (value.type()) {
-                case sdk::nbt::TagType::String: p.states.emplace_back(key, *static_cast<const std::string*>(value.payload())); break;
+                case sdk::nbt::TagType::String: {
+                    // Bounded copy: never trust a foreign tag's size fields blindly.
+                    const auto& str = *static_cast<const std::string*>(value.payload());
+                    if (str.size() <= 256 && (str.empty() || mem::isReadable(str.data(), str.size()))) p.states.emplace_back(key, str);
+                    break;
+                }
                 case sdk::nbt::TagType::Byte:
                 case sdk::nbt::TagType::Short:
                 case sdk::nbt::TagType::Int:

@@ -32,7 +32,7 @@ public:
             ownedInventory_ = nullptr;
             inventoryClosedAt_ = 0;
             disconnectRequested_ = false;
-            ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerOpening_.reset(); transfer_.reset(); containerClosing_ = false;
+            ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerOpening_.reset(); transfer_.reset(); containerClosing_ = false; containerCloseRequested_ = false;
             craft_.reset(); craftState_ = baritone::TransferState::Idle; craftError_.clear();
             repair_.reset(); repairState_ = baritone::TransferState::Idle;
         }
@@ -80,6 +80,7 @@ public:
     bool ownedContainerReady() const override;
     bool openContainerAt(baritone::BlockPos pos) override;
     void closeOwnedContainer() override;
+    void closeOpenContainer() override;
     std::vector<baritone::ContainerSlot> containerSlots() const override;
     bool transferContainerItem(const baritone::ContainerSlot& source, const baritone::ContainerSlot& target, int count) override;
     baritone::TransferState transferState() const override { return transferState_; }
@@ -134,6 +135,8 @@ private:
     std::optional<baritone::BlockPos> ownedContainerPos_;
     std::optional<std::pair<baritone::BlockPos, uint64_t>> containerOpening_;
     bool containerClosing_ = false;
+    bool containerCloseRequested_ = false;
+    uint64_t containerCloseRequestedAt_ = 0;
     struct Transfer {
         int id, count, fromCount, toCount, result = -1;
         uint64_t sent;

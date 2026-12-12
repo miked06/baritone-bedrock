@@ -2,6 +2,47 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.11.0
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7003.0`.
+This replaces support for package `1.26.6501.0`.
+
+- Updated all 27 signatures for 26.70. `GuiData::displayClientMessage` no longer
+  exists in its old form: the bot now builds the `GuiMessage` itself and calls
+  `GuiData::_addMessage` (the signature formerly named for display now resolves
+  to `_addMessage`, which takes a `GuiMessage` by pointer). `MouseDevice::feed`
+  also gained a `uint32_t` parameter before `forceMotionless`; the mouse hook
+  forwards it, which fixes mouse input being swallowed while injected.
+- Updated layouts that moved in 26.70: the `Platform_GameCore` chain
+  (`WinMain_platform` is now `+0x18`), the client-instances map
+  (`MinecraftGame +0x9F8`, and `ClientInterface` grew to hold three interface
+  pointers before the owning `shared_ptr`), `ClientInstance` fields
+  (minecraftGame `+0x1D0`, guiData `+0x678`, scene stack `+0x5F8` with its
+  vector at `+0x20/+0x28`), Actor component pointers (`stateVector +0x248`,
+  `aabbShape +0x250`, `rotation +0x258`), `Player_supplies +0x5F8`,
+  `Player_containerManager +0x5E0`, `Block_serializationId +0xF8`,
+  `BlockLegacy_namespacedId +0xE8` and the camera quaternion at `+0x38`.
+- `ClientInstance::getRegion()/getLocalPlayer()` moved: the bot now finds the
+  local player in the level's actor list (type 319, cached between ticks) and
+  the region through the player's dimension (`Dimension +0xF0` BlockSource).
+  Attribute names are read as `{ptr, size}` string views.
+- Native profile for `1.26.7003.0`: crafting controller table and slots,
+  scene-stack pop and the canonical empty stack were re-derived and verified
+  in game (crafting slot 8 returns the expected empty `ItemStack`).
+- An inventory/container screen left open by the player no longer stalls
+  movement processes (for example `#elytra`): when Baritone next produces
+  movement input it closes the current screen itself through the normal
+  scene-stack pop, then resumes. Bot-owned transfers, crafting and repair
+  screens are not interrupted.
+
+Known gaps on 26.70 (features stay disabled rather than guessed):
+
+- The inventory-key handler and the recipe-book select replay have not been
+  relocated yet, so opening the creative inventory screen and recipe-book
+  crafting replay are unavailable (their profile slots are zero and skipped
+  by the startup checks). The anvil and grindstone controller tables were
+  re-derived and verified against the dump.
+
 ## 1.10.3
 
 - `#parkour <x y z>` plans and executes a movement-only route. Shulker jumps wait

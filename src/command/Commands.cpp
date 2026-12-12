@@ -1465,7 +1465,10 @@ void registerAll(CommandManager& manager, Bot& bot) {
                           inst += offsets::AttributeInstance_size) {
                          auto attr = mem::member<const uint8_t*>(inst, offsets::AttributeInstance_attribute);
                          if (!mem::isReadable(attr, 0x30)) continue;
-                         const std::string& n = mem::member<std::string>(attr, offsets::Attribute_name);
+                         const char* nameData = mem::member<const char*>(attr, offsets::Attribute_name);
+                         uint64_t nameLen = mem::member<uint64_t>(attr, offsets::Attribute_name + 8);
+                         std::string n = (nameData && nameLen <= 64 && mem::isReadable(nameData, static_cast<size_t>(nameLen)))
+                             ? std::string(nameData, static_cast<size_t>(nameLen)) : std::string{};
                          auto f = reinterpret_cast<const float*>(inst + 0x68);
                          logger::info("attr {}: default {} {} {} current {} {} {}", n, f[0], f[1], f[2], f[3], f[4], f[5]);
                      }

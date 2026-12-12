@@ -49,6 +49,73 @@ Each Minecraft update moves functions and may change class layouts.
 4. **EnTT**: if components are no longer found, the game may use another EnTT revision; update the pinned commit in `cmake/Dependencies.cmake`.
 5. Run the tests and a few in-game checks (`#goto`, `#mine`, `#build`, `#elytra`), then update the version in the README.
 
+## Reverse engineering notes (26.70)
+
+Windows package `1.26.7003.0`. All 27 signatures were re-derived against the
+dump and verified by injection (the DLL loads, hooks install, `#debug`,
+`#attrs` and a short `#goto` work). Layout changes found:
+
+- `Platform_GameCore` chain: `WinMain_platform` moved `+0x8 -> +0x18`;
+  `Platform_gameHolder` (`+0x118`) and `GameHolder_minecraftGame` (`+0x48`)
+  are unchanged. `MinecraftGame_clientInstances` moved `+0x9D0 -> +0x9F8`,
+  and the map value (`ClientInterface`) grew from `0x20` to `0x28`: it now
+  holds interface pointers to the complete client object at `+0x18`, `+0x98`
+  and `+0xA0` before the owning `shared_ptr<ClientInstance>` at `+0x18`
+  (node value starts at `+0x28`, key byte at node `+0x20`). The map node is
+  `0x50` bytes.
+- `ClientInstance`: `minecraftGame +0x1D0` (was `+0x1C8`), `guiData +0x678`
+  (was `+0x668`), scene stack `+0x5F8` (was `+0x5E8`); the scene stack vector
+  is at `+0x20/+0x28` (was `+0x18/+0x20`). The primary vtable was reorganized:
+  the old `getRegion`/`getLocalPlayer` slots no longer return those objects,
+  so the bot finds the local player through the level actor list (cached,
+  validated by actor type 319) and the region through the player's dimension
+  (`Dimension +0xF0` is the `BlockSource*`; its table is unchanged in shape,
+  `getBlock` is still slot 2 and heights are still at `+0x38/+0x3A`).
+- Actor component pointers moved by `+8`: `stateVector +0x248`,
+  `aabbShape +0x250`, `rotation +0x258` (the packed entity id now sits at
+  `+0x240`). `Actor_entityContext` is still `+0x8`; EnTT reads work.
+- Player fields: `supplies +0x5F8` (was `+0x5E0`), `containerManager +0x5E0`
+  (was `+0x5C8`); inventory container is still at supplies `+0xB8`.
+- Blocks: `serializationId +0xF8` (was `+0xF0`), `BlockLegacy` name
+  `HashedString` at `+0xE8` (was `+0xE0`); `legacy` itself stays at `+0x68`.
+- Camera: `CameraComponent::lookAngles` moved `+0x30 -> +0x38` (this is what
+  makes free-look work again; the quaternion shape is unchanged).
+- Level renderer: the player pointer moved to `LevelRenderer +0x488`
+  (was `+0x480`) and the camera-origin vector to `LevelRendererPlayer +0x660`
+  (was `+0x658`). `renderLevel` reads the player at `+0x488` and two identical
+  camera vectors at `+0x654/+0x660`; live probes confirmed both hold the camera
+  position while moving. With the old offsets the origin read back as
+  `(0,0,0)` and every overlay (path, goal, selections, schematic) was projected
+  off-screen and invisible.
+- Attribute names are stored as `{ptr, size}` string views at
+  `Attribute +0x10`, not MSVC `std::string`s. Instance layout (stride `0x88`,
+  defaults at `+0x68`, current at `+0x74`) is unchanged.
+- `GuiData::displayClientMessage(string, optional, bool)` is gone. The bot
+  now builds a `GuiMessage` (size `0x118`; message at `+0x8`, filtered
+  optional at `+0x28` with its engaged bool at `+0x48`, tts at `+0x50`,
+  username `+0x70`, full string `+0x90`, filtered-full at `+0xB0` with bool
+  at `+0xD0`, xuid `+0xD8`, duration float at `+0xFC`) and calls
+  `GuiData::_addMessage(GuiMessage&, uint32)`. Messages vector is at
+  `GuiData +0x178` (stride `0x118`).
+- `MouseDevice::feed` gained a `uint32_t` parameter before
+  `forceMotionless` (9 arguments). Forwarding the old 8-argument call
+  corrupted the stack arguments and swallowed real mouse input; the hook now
+  forwards all 9.
+- Fixed profile references re-derived: crafting table `0x7E6C6B0`
+  (slot 16 `0x7E2D450`, slot 23 `0x65A8160`, slot 10 `0x7E28FC0`; slot 8
+  verified live against the empty crafting output), scene pop `0xED29B0`
+  (prefix unchanged), canonical empty stack `0x139E6698` with table
+  `0x103DDE50` (the `ItemStack` vtable).
+
+Not yet relocated on 26.70 (profile slots are zero and skipped at startup):
+the inventory-key handler and the recipe-book select replay.
+Creative-inventory opening and recipe-book crafting replay therefore stay
+disabled on this version instead of guessing addresses. The anvil table is
+`0x105CCA80` (preview `0x7DF0910`, take `0x7DEEA00`) and the grindstone table
+is `0x105CD4A0` (preview `0x7E04BA0`, take `0x7E05140`), both read live from
+the running game and verified against the dump. `Level::getRuntimeActorList`
+is still vtable `0x145`; `Level::name()` offsets are unchanged.
+
 ## Reverse engineering notes (26.65)
 
 Windows package `1.26.6501.0` retains the 27 unique signatures and the verified

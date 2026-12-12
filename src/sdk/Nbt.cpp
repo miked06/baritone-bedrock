@@ -15,7 +15,10 @@ const CompoundTag* CompoundTag::compound(std::string_view key) const {
 std::optional<std::string> CompoundTag::string(std::string_view key) const {
     const TagVariant* v = get(key);
     if (!v || v->type() != TagType::String) return std::nullopt;
-    return *static_cast<const std::string*>(v->payload());
+    // Bounded copy: a corrupt/foreign tag must not turn into a huge allocation.
+    const auto& native = *static_cast<const std::string*>(v->payload());
+    if (native.size() > 4096 || (!native.empty() && !mem::isReadable(native.data(), native.size()))) return std::nullopt;
+    return native;
 }
 
 std::optional<std::string_view> CompoundTag::boundedString(std::string_view key, std::size_t limit) const {

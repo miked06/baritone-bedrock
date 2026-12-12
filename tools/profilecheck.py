@@ -46,15 +46,21 @@ def check_profile(dump, image_base=None, package=None):
                ('grindstoneTable', 8, 'grindstonePreview'), ('grindstoneTable', 15, 'grindstoneTake')]
     for controller, index, action in entries:
         table, expected = values[controller], values[action]
+        if not expected:
+            rows.append({'check': action + ' (not ported)', 'valid': True,
+                         'expected_rva': '0x0', 'actual_rva': 'skipped'})
+            continue
         actual = image.u64(table + index * 8) - base
         rows.append({'check': action, 'valid': actual == expected and image.section_of(actual) == '.text',
                      'expected_rva': hex(expected), 'actual_rva': hex(actual)})
     prefix = bytes.fromhex('55 41 56 56 57 53 48 81 ec 90 00 00 00')
-    rows.append({'check': 'inventory key handler', 'valid': image.bytes(values['inventoryKey'], len(prefix)) == prefix})
+    rows.append({'check': 'inventory key handler' if values['inventoryKey'] else 'inventory key handler (not ported)',
+                 'valid': not values['inventoryKey'] or image.bytes(values['inventoryKey'], len(prefix)) == prefix})
     scene_prefix = bytes.fromhex('55 48 83 ec 70 48 8d 6c 24 70')
     rows.append({'check': 'scene stack pop', 'valid': image.bytes(values['scenePop'], len(scene_prefix)) == scene_prefix})
     select_prefix = bytes.fromhex('55 41 57 41 56 56 57 53 48 81 ec 78 01 00 00 48 8d ac 24 80 00 00 00')
-    rows.append({'check': 'recipe select handler', 'valid': image.bytes(values['recipeSelect'], len(select_prefix)) == select_prefix})
+    rows.append({'check': 'recipe select handler' if values['recipeSelect'] else 'recipe select handler (not ported)',
+                 'valid': not values['recipeSelect'] or image.bytes(values['recipeSelect'], len(select_prefix)) == select_prefix})
     empty = values['emptyStack']
     rows.append({'check': 'canonical empty stack', 'valid': image.u64(empty) - base == values['itemStackTable'] and
                  image.u64(empty + 8) == 0 and image.u64(empty + 16) == 0 and image.u8(empty + 0x22) == 0})

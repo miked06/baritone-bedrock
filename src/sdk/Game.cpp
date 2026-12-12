@@ -18,11 +18,13 @@ namespace sdk {
 namespace {
 
 struct ClientInterface {
-    void* clientInterface;
-    void* clientInterface2;  // 26.60: second interface before the owning shared_ptr
+    void* clientInterface;       // complete object +0x18 (26.70)
+    void* clientInterface98;     // complete object +0x98
+    void* clientInterfaceA0;     // complete object +0xA0
     std::shared_ptr<ClientInstance> instance;
 };
-static_assert(sizeof(ClientInterface) == 0x20);
+static_assert(sizeof(ClientInterface) == 0x28);
+static_assert(offsetof(ClientInterface, instance) == 0x18);
 
 }  // namespace
 
@@ -75,7 +77,7 @@ void LocalPlayer::closeInventory() {
     // 1.26.6301.0 ClientInstance::getClientSceneStack returns a checked weak
     // wrapper around this pointer. Queue the normal pop: the UI's onExit owns
     // container cleanup, after all its bound callbacks have finished.
-    auto* scene=client ? mem::member<void*>(client,0x5E8) : nullptr;
+    auto* scene=client ? mem::member<void*>(client,offsets::ClientInstance_sceneStack) : nullptr;
     const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (!mem::isReadable(scene,0x40) || reinterpret_cast<uintptr_t>(mem::vtable(scene)[26])!=base+gameversion::profile().scenePop) {
         logger::warn("Cannot close container: native scene-stack interface does not match this game profile"); return;
@@ -101,6 +103,29 @@ ClientInstance* ClientInstance::get() {
     if (it == clients.end()) return nullptr;
     cached = it->second.instance.get();
     return cached;
+}
+
+Level* g_tickLevel = nullptr;
+
+LocalPlayer* ClientInstance::localPlayer() const {
+    static LocalPlayer* cached = nullptr;
+    if (cached && mem::isReadable(cached, 0x300) && cached->typeId() == offsets::ActorType_Player) return cached;
+    cached = nullptr;
+    if (!g_tickLevel) return nullptr;
+    for (Actor* actor : g_tickLevel->actors()) {
+        if (actor && mem::isReadable(actor, 0x300) && actor->typeId() == offsets::ActorType_Player) {
+            cached = static_cast<LocalPlayer*>(actor);
+            return cached;
+        }
+    }
+    return nullptr;
+}
+
+BlockSource* ClientInstance::region() const {
+    auto* player = localPlayer();
+    if (!player) return nullptr;
+    auto* dim = player->dimension();
+    return dim ? mem::member<BlockSource*>(dim, offsets::Dimension_blockSource) : nullptr;
 }
 
 void gameFree(void* ptr) {
@@ -232,10 +257,46 @@ Vec4 rotationToQuaternion(float pitch, float yaw) {
 }
 
 void GuiData::displayClientMessage(const std::string& message) {
-    using Fn = void(__fastcall*)(GuiData*, const std::string&, std::optional<std::string>, bool);
-    // The optional is passed by value and destroyed by the game: keep it empty so no
-    // memory allocated by our CRT is freed by the game's.
-    sigs::GuiData_displayMessage.as<Fn>()(this, message, std::nullopt, false);
+    // 26.70: the old displayClientMessage(string, optional, bool) entry is gone.
+    // Build the GuiMessage the dispatcher would build and call _addMessage directly.
+    // Field layout verified against the 26.70 dispatcher (GuiMessage size 0x118).
+    struct GuiMessage {
+        uint32_t type = 2;  // GuiMessage::MessageType::ClientMessage
+        uint32_t pad0 = 0;
+        std::string messageText;
+        std::string filteredStorage;
+        bool filteredEngaged = false;
+        char pad1[7]{};
+        std::string ttsMessage;
+        std::string username;
+        std::string fullString;
+        std::string filteredFullStorage;
+        bool filteredFullEngaged = false;
+        char pad2[7]{};
+        std::string xuid;
+        bool forceVisible = true;
+        bool ttsRequired = false;
+        char pad3[2]{};
+        float duration = 30.f;
+        bool hasBeenSeen = false;
+        bool hasEverBeenSeen = false;
+        char pad4[2]{};
+        uint32_t direction = 0;
+        bool isLocalPlayer = true;
+        char pad5[0x118 - 0x109]{};
+    };
+    static_assert(sizeof(GuiMessage) == 0x118);
+    static_assert(offsetof(GuiMessage, messageText) == 0x8);
+    static_assert(offsetof(GuiMessage, ttsMessage) == 0x50);
+    static_assert(offsetof(GuiMessage, fullString) == 0x90);
+    static_assert(offsetof(GuiMessage, xuid) == 0xD8);
+    static_assert(offsetof(GuiMessage, duration) == 0xFC);
+    GuiMessage msg;
+    msg.messageText = message;
+    msg.ttsMessage = message;
+    msg.fullString = message;
+    using Fn = void(__fastcall*)(GuiData*, GuiMessage*, uint32_t);
+    sigs::GuiData_displayMessage.as<Fn>()(this, &msg, 0);
 }
 
 // ---- item durability and enchantments ----

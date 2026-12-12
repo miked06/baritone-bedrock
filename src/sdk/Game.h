@@ -181,10 +181,13 @@ public:
         for (const uint8_t* inst = begin; inst < end; inst += offsets::AttributeInstance_size) {
             if (!mem::isReadable(inst, offsets::AttributeInstance_size)) return std::nullopt;
             auto attr = mem::member<const uint8_t*>(inst, offsets::AttributeInstance_attribute);
-            if (!mem::isReadable(attr, offsets::Attribute_name + sizeof(std::string))) continue;
-            const std::string& n = mem::member<std::string>(attr, offsets::Attribute_name);
-            if (n.size() > 64 || !mem::isReadable(n.data(), n.size())) continue;
-            if (n == name) return mem::member<AttributeValue>(inst, offsets::AttributeInstance_current);
+            if (!mem::isReadable(attr, offsets::Attribute_name + 16)) continue;
+            // 26.70: the attribute name is a {ptr, size} string_view, not an MSVC std::string.
+            const char* data = mem::member<const char*>(attr, offsets::Attribute_name);
+            uint64_t size = mem::member<uint64_t>(attr, offsets::Attribute_name + 8);
+            if (size > 64 || !data || !mem::isReadable(data, static_cast<size_t>(size))) continue;
+            if (size == name.size() && std::memcmp(data, name.data(), static_cast<size_t>(size)) == 0)
+                return mem::member<AttributeValue>(inst, offsets::AttributeInstance_current);
         }
         return std::nullopt;
     }
@@ -302,7 +305,7 @@ struct Vec4 {
 
 // The camera entity component read by UpdatePlayerFromCameraSystemUtil::_updatePlayer.
 struct CameraComponent {
-    char pad[0x30];
+    char pad[0x38];
     Vec4 lookAngles;  // orientation quaternion
     Vec3 position;
 };
@@ -315,15 +318,17 @@ public:
     void displayClientMessage(const std::string& message);
 };
 
+// Level of the running world, refreshed by the subTick hook every tick (26.70:
+// ClientInstance no longer exposes usable getRegion/getLocalPlayer slots).
+extern Level* g_tickLevel;
+
 class ClientInstance {
 public:
     // Primary client instance, or nullptr while the game is starting.
     static ClientInstance* get();
 
-    BlockSource* region() const { return mem::callVirtual<BlockSource*>(this, offsets::ClientInstance_vt_getRegion); }
-    LocalPlayer* localPlayer() const {
-        return mem::callVirtual<LocalPlayer*>(this, offsets::ClientInstance_vt_getLocalPlayer);
-    }
+    BlockSource* region() const;
+    LocalPlayer* localPlayer() const;
     GuiData* guiData() const { return mem::member<GuiData*>(this, offsets::ClientInstance_guiData); }
     // 26.60 RVA 0x6593740: queues the game's own leave operation on its scheduler.
     void requestLeaveGameAsync() { mem::callVirtual<void>(this, offsets::ClientInstance_vt_requestLeaveGameAsync); }
