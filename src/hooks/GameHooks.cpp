@@ -210,7 +210,11 @@ bool targetingBlock() {
 
 bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
     hooks::Guard guard;
-    bool result = g_mouseInput(a1, a2, a3);
+    // Feed bot clicks BEFORE the original poll: the game drains/processes the
+    // device queue inside handleMouseInput, so events fed after it returns are
+    // discarded on the next call instead of being consumed (fireworks while
+    // gliding never fired). Feeding first puts them in the same cycle as
+    // physical clicks.
     safe::run("mouse input", [] {
         if (++g_mouseCalls == 1)
             logger::debug("handleMouseInput on thread {} (update thread {})", GetCurrentThreadId(), g_updateThread);
@@ -241,7 +245,7 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
             logger::debug("auto use: right click on the targeted block");
         }
     });
-    return result;
+    return g_mouseInput(a1, a2, a3);
 }
 
 }  // namespace

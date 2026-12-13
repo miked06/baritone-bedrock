@@ -38,6 +38,11 @@ This replaces support for package `1.26.6501.0`.
   select handler (profile slot 0 on 26.70): they now fail cleanly with
   "Recipe-book crafting is not available on this game version yet" instead
   of faulting the tick. `#craft list` and `#craft plan` are unaffected.
+- Elytra fireworks now actually fire on 26.70: bot-generated clicks are fed
+  into the mouse queue **before** the original `handleMouseInput` runs
+  (it drains the queue inside that call, so clicks fed afterwards were
+  discarded unprocessed). `#elytra` flights boost with rockets and hold
+  their trajectory instead of sinking and finishing on foot.
 
 Known gaps on 26.70 (features stay disabled rather than guessed):
 

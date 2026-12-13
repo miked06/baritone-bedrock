@@ -221,7 +221,7 @@ Things that are not obvious and cost time to find:
 
 **Using items**
 
-- `GameMode::buildBlock` only places blocks. For other items (fireworks, bone meal, buckets) the bot feeds a real right click into the game's mouse queue (`MouseDevice::feed` from the `GameCore::handleMouseInput` hook), held for 80 ms. The game then uses its own target (`Level+0x1E8`, a `HitResult`), so aim at the real shape of the block.
+- `GameMode::buildBlock` only places blocks. For other items (fireworks, bone meal, buckets) the bot feeds a real right click into the game's mouse queue (`MouseDevice::feed` from the `GameCore::handleMouseInput` hook), held for 80 ms. The game then uses its own target (`Level+0x1E8`, a `HitResult`), so aim at the real shape of the block. On 26.70 the synthetic events must be fed **before** calling the original `handleMouseInput`: the game drains the device queue inside that call, so events fed after it returns are discarded unprocessed (elytra fireworks never fired and the flight sank to a walk).
 - Calling the use-item functions directly from the tick froze the game.
 
 **Breaking and placing**
