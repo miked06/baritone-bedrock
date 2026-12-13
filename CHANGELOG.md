@@ -2,6 +2,15 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.11.1
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7003.0` (same game version as 1.11.0).
+
+- Redesigned `BaritoneControlPanel.exe` with a cheat-client style interface: near-black theme with a violet accent, square-ish buttons, icon sidebar with an active-page marker, connection pill, and status cards (world, position, activity, task queue with progress).
+- The panel now has five pages: **Dashboard** (destination, one-click quick-move and quick-mine presets, quick actions such as Explore/Farm/Surface/Axis/Tunnel, Follow player, Fly to X/Z, Go to item/block), **Build** (preview/build/verify/materials, rotation and mirror segmented controls, build guide, 3D export, technical audit), **Automation** (task queue controls, queue wait, workflow editor), **Settings** (live Breaking/Placing ON/OFF toggles synced with the bot status, free look, chunk cache, movement log, elytra auto-jump and fluids toggles, list/save/reset settings, unload), and **Console** (live log, quick-command chips, compatibility check, report export).
+- The command bar gained history (`↑`/`↓` recalls previous commands). The map window colors were matched to the new theme.
+- No changes to the bot DLL behavior in this release; the panel was verified in game (status sync, toggles, movement buttons, console chips and map).
+
 ## 1.11.0
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7003.0`.

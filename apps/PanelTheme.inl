@@ -1,18 +1,25 @@
 // Shared colors and native control drawing for the Windows panel.
-constexpr COLORREF background = RGB(12, 16, 23);
-constexpr COLORREF sidebar = RGB(16, 21, 30);
-constexpr COLORREF surface = RGB(20, 27, 38);
-constexpr COLORREF inputBackground = RGB(12, 18, 27);
-constexpr COLORREF border = RGB(36, 48, 64);
-constexpr COLORREF foreground = RGB(232, 240, 250);
-constexpr COLORREF muted = RGB(151, 169, 191);
-constexpr COLORREF accent = RGB(82, 214, 249);
-constexpr COLORREF danger = RGB(255, 133, 153);
-constexpr COLORREF success = RGB(104, 227, 175);
+// Cheat-client style: near-black surfaces, one violet accent, square-ish
+// buttons, uppercase micro-labels, white-on-accent primary actions.
+constexpr COLORREF background = RGB(10, 10, 16);
+constexpr COLORREF sidebar = RGB(8, 8, 13);
+constexpr COLORREF surface = RGB(18, 18, 27);
+constexpr COLORREF surfaceHover = RGB(27, 27, 39);
+constexpr COLORREF inputBackground = RGB(12, 12, 20);
+constexpr COLORREF border = RGB(38, 38, 54);
+constexpr COLORREF foreground = RGB(238, 238, 246);
+constexpr COLORREF muted = RGB(140, 140, 160);
+constexpr COLORREF accent = RGB(139, 92, 246);
+constexpr COLORREF accentDark = RGB(109, 40, 217);
+constexpr COLORREF accentSoft = RGB(34, 26, 54);
+constexpr COLORREF danger = RGB(244, 63, 94);
+constexpr COLORREF dangerDark = RGB(190, 24, 53);
+constexpr COLORREF success = RGB(52, 211, 153);
+constexpr COLORREF successSoft = RGB(18, 48, 40);
 
 UINT dpi = 96;
 int selectedPage = NavigationPage;
-HFONT font, smallFont, boldFont, titleFont, valueFont, monoFont, iconFont;
+HFONT font, smallFont, boldFont, titleFont, valueFont, monoFont, iconFont, headingFont, presetFont;
 HBRUSH backgroundBrush, inputBrush;
 HWND hoveredButton = nullptr;
 
@@ -28,7 +35,9 @@ void createTheme() {
     font = makeFont(14, FW_NORMAL);
     smallFont = makeFont(12, FW_NORMAL);
     boldFont = makeFont(14, FW_SEMIBOLD);
-    titleFont = makeFont(34, FW_SEMIBOLD);
+    headingFont = makeFont(13, FW_BOLD);
+    presetFont = makeFont(12, FW_SEMIBOLD);
+    titleFont = makeFont(27, FW_SEMIBOLD);
     valueFont = makeFont(20, FW_SEMIBOLD);
     monoFont = makeFont(13, FW_NORMAL, L"Consolas");
     iconFont = makeFont(16, FW_NORMAL, L"Segoe MDL2 Assets");
@@ -37,7 +46,7 @@ void createTheme() {
 }
 
 void destroyTheme() {
-    for (auto object : {font, smallFont, boldFont, titleFont, valueFont, monoFont, iconFont}) DeleteObject(object);
+    for (auto object : {font, smallFont, boldFont, titleFont, valueFont, monoFont, iconFont, headingFont, presetFont}) DeleteObject(object);
     DeleteObject(backgroundBrush);
     DeleteObject(inputBrush);
 }
@@ -132,57 +141,72 @@ HWND button(const wchar_t* label, int x, int y, int width, int id, int height = 
 }
 
 void paintButton(const DRAWITEMSTRUCT& item) {
-    const bool nav = item.CtlID >= NavigationPage && item.CtlID <= ConsolePage;
-    const bool current = nav && static_cast<int>(item.CtlID) == selectedPage;
+    const int id = static_cast<int>(item.CtlID);
+    const bool nav = id >= NavigationPage && id <= ConsolePage;
+    const bool current = nav && id == selectedPage;
     const bool hover = hoveredButton == item.hwndItem;
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     const HWND parent = GetParent(item.hwndItem);
     const bool mainPanel = parent == window;
-    const bool stop = item.CtlID == Stop || item.CtlID == MapStop;
-    const bool primary = item.CtlID == Send || item.CtlID == Go || item.CtlID == Mine ||
-        item.CtlID == Preview || item.CtlID == TaskRun || item.CtlID == FlowApply || item.CtlID == MapGo;
-    auto bg = nav ? sidebar : RGB(24, 34, 48);
-    auto edge = nav ? sidebar : border;
-    auto fg = foreground;
-    if (current || primary) { bg = RGB(22, 59, 78); edge = RGB(34, 106, 132); fg = accent; }
-    if (stop) { bg = RGB(54, 30, 43); edge = RGB(102, 49, 64); fg = danger; }
-    if (hover && !disabled) {
-        bg = (current || primary) ? RGB(30, 76, 96) : stop ? RGB(75, 36, 53) : RGB(35, 49, 68);
-        if (!current && !primary && !stop) edge = RGB(64, 86, 110);
+    const bool stop = id == Stop || id == MapStop || id == UnloadBot || id == Clear;
+    const bool primary = id == Send || id == Go || id == Mine || id == Preview || id == BuildNow ||
+        id == TaskRun || id == FlowApply || id == MapGo;
+    const bool toggle = id == ToggleBreak || id == TogglePlace;
+    const std::wstring text = value(item.hwndItem);
+    const bool toggleOn = toggle && text.size() >= 2 && text.compare(text.size() - 2, 2, L"ON") == 0;
+
+    COLORREF bg = surfaceHover, edge = border, fg = foreground;
+    if (nav) { bg = current ? accentSoft : sidebar; edge = current ? accentSoft : sidebar; fg = current ? accent : muted; }
+    else if (toggle) {
+        bg = toggleOn ? successSoft : RGB(44, 24, 30);
+        edge = toggleOn ? success : danger;
+        fg = toggleOn ? success : RGB(255, 128, 145);
     }
-    if (pressed) bg = inputBackground;
+    else if (primary) { bg = accentDark; edge = accentDark; fg = RGB(255, 255, 255); }
+    else if (stop) { bg = dangerDark; edge = dangerDark; fg = RGB(255, 255, 255); }
+    if (hover && !disabled && !nav) {
+        if (primary) bg = accent;
+        else if (stop) bg = danger;
+        else if (!toggle) { bg = RGB(36, 36, 52); edge = RGB(74, 74, 98); }
+    }
+    if (hover && !disabled && nav && !current) { bg = RGB(18, 18, 27); fg = foreground; }
+    if (pressed) bg = nav ? accentSoft : inputBackground;
     if (disabled) { bg = inputBackground; edge = border; fg = muted; }
-    const bool inCard = mainPanel && item.CtlID != Pause && item.CtlID != Resume && item.CtlID != Stop;
-    fill(item.hDC, item.rcItem, nav ? sidebar : inCard ? surface : background);
-    roundBox(item.hDC, item.rcItem, 10, bg, edge);
+
+    fill(item.hDC, item.rcItem, nav ? sidebar : mainPanel && id != Pause && id != Resume && id != Stop ? surface : background);
+    roundBox(item.hDC, item.rcItem, 7, bg, edge);
     auto label = item.rcItem;
     UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
     if (nav) {
-        constexpr std::array<const wchar_t*, 4> symbols{L"\uE707", L"\uE7B8", L"\uE9D9", L"\uE756"};
+        constexpr std::array<const wchar_t*, 5> symbols{L"\uE80F", L"\uE7B8", L"\uE9D9", L"\uE713", L"\uE756"};
         auto icon = label;
-        icon.left += px(14);
+        icon.left += px(13);
         icon.right = icon.left + px(24);
-        drawText(item.hDC, symbols[item.CtlID - NavigationPage], icon, iconFont, current ? accent : muted, flags | DT_CENTER);
-        label.left += px(50);
+        auto marker = item.rcItem;
+        marker.right = marker.left + px(3);
+        marker.top += px(10);
+        marker.bottom -= px(10);
+        if (current) fill(item.hDC, marker, accent);
+        drawText(item.hDC, symbols[static_cast<std::size_t>(id - NavigationPage)], icon, iconFont, current ? accent : muted, flags | DT_CENTER);
+        label.left += px(48);
         label.right -= px(8);
-        if (current) {
-            auto marker = item.rcItem;
-            marker.right = marker.left + px(3);
-            marker.top += px(9);
-            marker.bottom -= px(9);
-            fill(item.hDC, marker, accent);
-        }
     } else {
         label.left += px(5);
         label.right -= px(5);
         flags |= DT_CENTER;
     }
-    drawText(item.hDC, value(item.hwndItem), label, boldFont, fg, flags);
+    drawText(item.hDC, text, label, !nav && id >= PresetWood && id <= PresetStone ? presetFont : boldFont, fg, flags);
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
         auto focus = item.rcItem;
-        InflateRect(&focus, -px(3), -px(3));
-        DrawFocusRect(item.hDC, &focus);
+        InflateRect(&focus, -px(2), -px(2));
+        const auto pen = CreatePen(PS_SOLID, px(1), accent);
+        const auto oldPen = SelectObject(item.hDC, pen);
+        const auto oldBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
+        RoundRect(item.hDC, focus.left, focus.top, focus.right, focus.bottom, px(7), px(7));
+        SelectObject(item.hDC, oldBrush);
+        SelectObject(item.hDC, oldPen);
+        DeleteObject(pen);
     }
 }
 

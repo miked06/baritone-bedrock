@@ -28,9 +28,17 @@ DWORD minecraftPid = 0;
 std::future<std::string> statusJob, commandJob;
 std::deque<std::string> commands;
 std::map<std::string, std::string> latestFields;
+std::vector<std::string> commandHistory;
+int commandHistoryCursor = -1;
 enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Requirements, Repair, Clear,
     Rotate0, Rotate90, Rotate180, Rotate270, MirrorX, MirrorNone, AddGoal, AddMine, AddBuild, AddWait, TaskRun, TaskPause, TaskList, Why, Doctor, WorkflowEditor, TexturedPreview, ExportReport, ManualBuild, TechnicalAudit, WorldMap,
-    NavigationPage = 200, SchematicsPage, WorkflowsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop };
+    NavigationPage = 200, SchematicsPage, WorkflowsPage, SettingsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop,
+    PresetWood = 800, PresetDiamond, PresetIron, PresetCoal, PresetStone,
+    DirPlusX, DirMinusX, DirPlusZ, DirMinusZ,
+    QuickExplore, QuickFarm, QuickSurface, QuickAxis, QuickTunnel, FollowGo, FlyGo, GoToBlock,
+    ToggleBreak, TogglePlace, ToggleFreeLook, ToggleLogMovement, ToggleChunkCache, ToggleElytraJump,
+    SettingsList, SettingsReset, SettingsSave, UnloadBot, BuildNow,
+    ChipHelp, ChipDebug, ChipInv, ChipStop, LogClear, ToggleFluidsPlace };
 std::string panelMessage;
 std::wstring wide(const std::string& text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -113,7 +121,7 @@ void action(int id) {
             wchar_t path[32768]{}; OPENFILENAMEW ofn{}; ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = window; ofn.lpstrFile = path; ofn.nMaxFile = 32768; ofn.lpstrDefExt = L"html"; ofn.lpstrFilter = L"Local 3D viewer\0*.html\0"; ofn.Flags = OFN_NOCHANGEDIR;
             if (GetSaveFileNameW(&ofn)) { std::ostringstream request; request << "#preview3d " << std::quoted(utf8(path)); send(request.str()); } break;
         }
-        case Send: { auto text = utf8(value(commandBox)); if (text.empty()) break; if (!text.starts_with('#')) text.insert(text.begin(), '#'); send(text); break; }
+        case Send: { auto text = utf8(value(commandBox)); if (text.empty()) break; if (!text.starts_with('#')) text.insert(text.begin(), '#'); if (commandHistory.empty() || commandHistory.back() != text) commandHistory.push_back(text); commandHistoryCursor = static_cast<int>(commandHistory.size()); send(text); break; }
         case Go: send("#goto " + coordinates()); break; case Mine: send("#mine " + utf8(value(countBox)) + " " + quoted(itemBox)); break;
         case Browse: { wchar_t path[32768]{}; OPENFILENAMEW ofn{}; ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = window; ofn.lpstrFile = path; ofn.nMaxFile = 32768; ofn.lpstrFilter = L"Schematics\0*.schem;*.schematic;*.litematic;*.mcstructure\0All files\0*.*\0"; ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR; if (GetOpenFileNameW(&ofn)) SetWindowTextW(fileBox, path); break; }
         case Preview: send("#schematic load " + quoted(fileBox) + " " + coordinates()); break;
@@ -122,6 +130,29 @@ void action(int id) {
         case MirrorX: send("#schematic mirror x"); break; case MirrorNone: send("#schematic mirror none"); break;
         case AddGoal: send("#task add goto " + coordinates()); break; case AddMine: send("#task add mine " + utf8(value(countBox)) + " " + quoted(itemBox)); break; case AddBuild: send("#task add build " + quoted(fileBox) + " " + coordinates()); break; case AddWait: send("#task add wait " + utf8(value(waitBox))); break;
         case TaskRun: send("#task resume"); break; case TaskPause: send("#task pause"); break; case TaskList: send("#task list"); break; case Why: send("#why"); break;
+        case BuildNow: send("#build " + quoted(fileBox) + " " + coordinates()); break;
+        case DirPlusX: send("#goto ~10 ~ ~"); break; case DirMinusX: send("#goto ~-10 ~ ~"); break;
+        case DirPlusZ: send("#goto ~ ~ ~10"); break; case DirMinusZ: send("#goto ~ ~ ~-10"); break;
+        case QuickExplore: send("#explore"); break; case QuickFarm: send("#farm"); break;
+        case QuickSurface: send("#surface"); break; case QuickAxis: send("#axis"); break; case QuickTunnel: send("#tunnel"); break;
+        case FollowGo: send("#follow player " + quoted(playerBox)); break;
+        case FlyGo: send("#elytra " + utf8(value(xBox)) + " " + utf8(value(zBox))); break;
+        case GoToBlock: send("#goto " + quoted(itemBox)); break;
+        case ToggleBreak: send("#set toggle allowBreak"); break; case TogglePlace: send("#set toggle allowPlace"); break;
+        case ToggleFreeLook: send("#set toggle freeLook"); break; case ToggleLogMovement: send("#set toggle logMovement"); break;
+        case ToggleChunkCache: send("#set toggle chunkCaching"); break; case ToggleElytraJump: send("#set toggle elytraAutoJump"); break;
+        case ToggleFluidsPlace: send("#set toggle allowPlaceInFluidsSource"); break;
+        case SettingsList: switchPage(ConsolePage); send("#set list"); break;
+        case SettingsReset: send("#set reset all"); break; case SettingsSave: send("#set save"); break;
+        case UnloadBot: send("#unload"); break;
+        case ChipHelp: send("#help"); break; case ChipDebug: send("#debug"); break; case ChipInv: send("#inv all"); break; case ChipStop: send("#stop"); break;
+        case LogClear: SetWindowTextW(logBox, L""); break;
+    }
+    if (id >= PresetWood && id <= PresetStone) {
+        static constexpr std::array<const char*, 5> presets{"wood", "diamond", "iron", "coal", "stone"};
+        const auto* name = presets[static_cast<std::size_t>(id - PresetWood)];
+        SetWindowTextW(itemBox, wide(name).c_str());
+        send("#mine " + utf8(value(countBox)) + " " + name);
     }
 }
 void refresh() {
@@ -135,12 +166,16 @@ void refresh() {
             fields[line.substr(0, separator)] = line.substr(separator + 1);
         }
         constexpr std::array visibleFields{"connection", "version", "world", "dimension", "position",
-            "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance"};
+            "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production"};
         const bool changed = std::any_of(visibleFields.begin(), visibleFields.end(), [&](const char* key) {
             return fields[key] != field(key);
         });
         latestFields = std::move(fields);
-        if (changed) InvalidateRect(window, nullptr, FALSE);
+        if (changed) {
+            if (breakToggleBtn) SetWindowTextW(breakToggleBtn, field("allowBreak") == "true" ? L"Breaking  ON" : L"Breaking  OFF");
+            if (placeToggleBtn) SetWindowTextW(placeToggleBtn, field("allowPlace") == "true" ? L"Placing  ON" : L"Placing  OFF");
+            InvalidateRect(window, nullptr, FALSE);
+        }
     }
     if (!statusJob.valid() && tick % 10 == 0) { minecraftPid = findMinecraft(); statusJob = std::async(std::launch::async, [pid = minecraftPid] { return transact(pid, "@status", true); }); }
     if (commandJob.valid() && commandJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { auto error = commandJob.get(); if (!error.empty()) { panelMessage = std::move(error); InvalidateRect(window, nullptr, FALSE); } }

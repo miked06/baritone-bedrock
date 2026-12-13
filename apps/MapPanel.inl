@@ -63,7 +63,7 @@ LRESULT CALLBACK mapProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
             const int saved=SaveDC(dc);IntersectClipRect(dc,left,top,left+extent,top+extent);
             const int ox=((mapFrame->player.x>>4)-baritone::MapFrame::radius)*16,oz=((mapFrame->player.z>>4)-baritone::MapFrame::radius)*16;
             auto px=[&](int x){return left+int((int64_t(x)-ox)*cell/16);};auto pz=[&](int z){return top+int((int64_t(z)-oz)*cell/16);};
-            constexpr COLORREF colors[]{RGB(21,29,41),RGB(56,71,90),RGB(30,100,90)};
+            constexpr COLORREF colors[]{RGB(14,16,26),RGB(74,88,124),RGB(22,120,96)};
             for(int z=0;z<side;++z)for(int x=0;x<side;++x){RECT tile{left+x*cell,top+z*cell,left+(x+1)*cell-1,top+(z+1)*cell-1};fill(dc,tile,colors[mapFrame->chunks[z*side+x]-'0']);}
             auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));HPEN zonePen=CreatePen(PS_SOLID,2,RGB(235,88,86));auto oldPen=SelectObject(dc,zonePen);
             for(const auto& zone:mapFrame->zones){const auto low=zone.min(),high=zone.max();Rectangle(dc,px(low.x),pz(low.z),px(high.x+1),pz(high.z+1));}
