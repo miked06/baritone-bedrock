@@ -43,6 +43,15 @@ This replaces support for package `1.26.6501.0`.
   (it drains the queue inside that call, so clicks fed afterwards were
   discarded unprocessed). `#elytra` flights boost with rockets and hold
   their trajectory instead of sinking and finishing on foot.
+- `#elytra` no longer closes the elytra mid-flight: glide detection flicker
+  (or skimming a block top) could send a jump press — which closes the
+  elytra in Bedrock — and drop the player to a lethal fall. Glide state now
+  has hysteresis, jump re-open presses only fire after a genuine second
+  without gliding, the creative-flight stop is disabled during elytra
+  flights, firework clicks retry after a cooldown instead of giving up for
+  the whole flight, and a rocket click briefly pitches the view to the sky
+  so it is not eaten by use-on-block. Verified with long flights in
+  survival (rockets consumed, no mid-air close, safe landing).
 
 Known gaps on 26.70 (features stay disabled rather than guessed):
 

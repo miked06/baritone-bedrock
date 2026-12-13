@@ -97,6 +97,9 @@ void ElytraProcess::onLostControl() {
     toldToJump_ = false;
     clickedAt_ = -1;
     failedClicks_ = 0;
+    fireworkCountAtClick_ = -1;
+    clickCooldownUntil_ = 0;
+    lastGlideTick_ = -1000;
     setbackTicks_ = 0;
     swapAt_ = -1000;
     warnedNoEmergency_ = false;
@@ -359,11 +362,28 @@ bool ElytraProcess::useFirework() {
         return false;
     }
     // a right click through the game's input; after 3 clicks without any speed gain (game
-    // window not taking the click...), the player fires the rockets and the bot keeps steering
+    // window not taking the click...), pause clicking for a while instead of forever:
+    // a transient failure must not disable rockets for the rest of the flight.
     if (setbackTicks_ > 0) return false;  // elytraFireworkSetbackUseDelay
-    if (failedClicks_ < 3 && p.useHeldItem()) {
+    if (ticks_ < clickCooldownUntil_) {
+        if (ticks_ - lastFireworkHint_ >= 100) {
+            baritone_.logDirect("Elytra: using a firework (right click), maintaining course", false);
+            lastFireworkHint_ = ticks_;
+        }
+        boostTicks_ = 10;
+        return false;
+    }
+    if (failedClicks_ >= 3) failedClicks_ = 0;  // cooldown elapsed: try again from scratch
+    // Hold the use button a bit longer than a plain click (150 ms): at low fps
+    // an 80 ms press can fall between the game's input samples and never fire.
+    if (p.holdUseItem(true)) {
         boostTicks_ = 16;  // until the rocket shows up (then: as long as it exists)
         clickedAt_ = ticks_;
+        fireworkCountAtClick_ = fireworkCount();
+        // Point at the sky for this tick: with a block under the crosshair the
+        // click goes down the use-on-block path and the rocket is not consumed.
+        // Steering resumes next tick.
+        baritone_.controls().setTarget({Rotation{p.rotation().yaw, -85.f}, true});
         return true;
     }
     if (ticks_ - lastFireworkHint_ >= 100) {
@@ -410,25 +430,34 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
         if (Settings::get().elytraChatSpam) baritone_.logDirect("Elytra: server position correction detected", true);
     }
     lastPos_ = pos;
+    // Glide detection can flicker for a tick (component churn, skimming a block
+    // top counts as "on ground"). A jump press while gliding CLOSES the elytra,
+    // so treat the glide as active for a few ticks after it was last seen.
+    bool glidingNow = p.isGliding();
+    if (glidingNow) lastGlideTick_ = ticks_;
+    bool gliding = glidingNow || ticks_ - lastGlideTick_ <= 6;
     {
         // a firework pushing the player is a rocket entity at the player (fired by the bot or by
         // the player); a sudden speed gain also counts, in case the entity is not seen
         double speedNow = std::sqrt(vel.lengthSq());
         bool rocket = false;
-        if (p.isGliding()) {
+        if (gliding) {
             for (const EntityInfo& e : p.entities())
-                if (e.type.find("firework") != std::string::npos && (e.position - pos).lengthSq() < 5 * 5) rocket = true;
+                if (e.type.find("firework") != std::string::npos && (e.position - pos).lengthSq() < 7 * 7) rocket = true;
         }
-        if (rocket || (p.isGliding() && speedNow - lastSpeed_ > 0.08)) {
+        bool consumed = clickedAt_ >= 0 && fireworkCount() < fireworkCountAtClick_;
+        if (rocket || (gliding && speedNow - lastSpeed_ > 0.08) || consumed) {
             // while the rocket exists it pushes; afterwards a couple of ticks of margin
             boostTicks_ = std::max(boostTicks_, rocket ? 3 : kBoostTicks - 2);
             if (clickedAt_ >= 0) failedClicks_ = 0;
             clickedAt_ = -1;
+            clickCooldownUntil_ = 0;
         } else if (clickedAt_ >= 0 && ticks_ - clickedAt_ > 15) {
             ++failedClicks_;  // the click did not fire a rocket
             if (s.chatDebug) baritone_.logDirect(std::format("Elytra: click without a firework ({})", failedClicks_));
             clickedAt_ = -1;
             boostTicks_ = 0;
+            if (failedClicks_ >= 3) clickCooldownUntil_ = ticks_ + 200;  // retry from scratch in ~10 s
         }
         lastSpeed_ = speedNow;
     }
@@ -436,7 +465,7 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
     double toDestination = horizontal(pos, Vec3d::center(landing));
     PathingCommand pause{nullptr, PathingCommandType::RequestPause};
 
-    if (!p.isGliding()) {
+    if (!gliding) {
         if (state_ != State::Takeoff) {
             if ((p.onGround() || p.isInWater()) && toDestination > kLandingDistance * 2) {
                 // came down far from the destination: wait for the next take off
@@ -462,8 +491,9 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
                 return std::nullopt;
             }
             // in the air without gliding: open it again, with single presses (a double tap would
-            // toggle creative flight instead)
-            if (p.velocity().y < 0 && ticks_ - lastJumpPress_ >= 12) {
+            // toggle creative flight instead). Only once the glide has been absent for a
+            // full second: a jump press while gliding closes the elytra and drops the player.
+            if (p.velocity().y < 0 && ticks_ - lastJumpPress_ >= 12 && ticks_ - lastGlideTick_ > 20) {
                 controls.setInput(Input::Jump, true);
                 lastJumpPress_ = ticks_;
             }
@@ -500,7 +530,7 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
             finish("Elytra: cannot glide (is elytra equipped?)", true);
             return std::nullopt;
         }
-        if (vel.y < 0 && ticks_ - lastJumpPress_ >= 8) {  // after the double tap window, still in the air
+        if (vel.y < 0 && ticks_ - lastJumpPress_ >= 8 && ticks_ - lastGlideTick_ > 20) {  // after the double tap window, still in the air
             controls.setInput(Input::Jump, true);
             lastJumpPress_ = ticks_;
         }
@@ -510,6 +540,9 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
     if (state_ == State::Takeoff) {
         state_ = State::Flying;
         flyStartTick_ = ticks_;
+        failedClicks_ = 0;
+        clickedAt_ = -1;
+        clickCooldownUntil_ = 0;
         // hold the fireworks right away: the first one is often needed within a few ticks
         baritone_.inventory().selectItem([](const HotbarStack& h) { return h.name == kFirework; }, true);
         baritone_.logDirect(std::format("Elytra: flying toward {} {} ({} fireworks)", destination_->x, destination_->z, fireworkCount()), false);

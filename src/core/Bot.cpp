@@ -735,7 +735,8 @@ void Bot::applyOutput(const baritone::MovementState& out, bool active) {
     input_.set(Key::Sprint, out.input(BInput::Sprint));
     // Creative flight (a double jump while pillaring or parkouring) breaks the movements:
     // like Baritone, stop flying while the bot walks; here with a double tap on jump.
-    if (player_.isFlying() && !player_.isGliding()) {
+    // Never during an elytra flight: the double tap would close the elytra.
+    if (player_.isFlying() && !player_.isGliding() && !baritone_->elytra().isActive()) {
         int phase = flightStopTicks_++ % 8;
         for (Key k : {Key::MoveForward, Key::MoveBack, Key::MoveLeft, Key::MoveRight, Key::Sprint}) input_.set(k, false);
         input_.set(Key::Jump, phase == 0 || phase == 2);

@@ -82,6 +82,9 @@ private:
     int lastFireworkHint_ = -1000;
     int clickedAt_ = -1;     // tick of the last automatic firework click, until its boost shows
     int failedClicks_ = 0;   // clicks in a row without a boost
+    int fireworkCountAtClick_ = -1;  // fireworks held when the last click was dispatched
+    int clickCooldownUntil_ = 0;     // after repeated failed clicks, retry from scratch at this tick
+    int lastGlideTick_ = -1000;      // last tick isGliding() was true (hysteresis: a jump press closes the elytra)
     double lastSpeed_ = 0;  // a sudden speed gain = a firework the player fired
     std::optional<Vec3d> aim_;        // where the solver steered this tick
     std::optional<BlockPos> landing_;  // single presses at least 12 ticks apart
