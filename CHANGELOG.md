@@ -34,6 +34,10 @@ This replaces support for package `1.26.6501.0`.
   movement input it closes the current screen itself through the normal
   scene-stack pop, then resumes. Bot-owned transfers, crafting and repair
   screens are not interrupted.
+- `#craft once`/`auto` no longer call the not-yet-relocated recipe-book
+  select handler (profile slot 0 on 26.70): they now fail cleanly with
+  "Recipe-book crafting is not available on this game version yet" instead
+  of faulting the tick. `#craft list` and `#craft plan` are unaffected.
 
 Known gaps on 26.70 (features stay disabled rather than guessed):
 

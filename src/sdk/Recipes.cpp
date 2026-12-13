@@ -265,6 +265,10 @@ CraftDispatch prepareCraftRecipe(LocalPlayer& player, const RecipeChoice& recipe
         return {{}, "Empty the crafting grid or free space for its ingredients"};
     auto* screen = craftingScreenController(control);
     if (!screen) return {{}, "Crafting screen is unavailable"};
+    // 26.70: the recipe-select handler has not been relocated yet (profile
+    // slot is 0). Never call through it; fail cleanly instead.
+    if (!gameversion::profile().recipeSelect)
+        return {{}, "Recipe-book crafting is not available on this game version yet"};
 
     CraftDispatch result;
     CaptureScope capture(result.requests);
