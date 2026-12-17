@@ -562,6 +562,8 @@ void syncFeatureButtons() {
     setToggleText(featEatBtn, field("auto_eat"));
     setToggleText(featClutchBtn, field("auto_water_clutch"));
     setToggleText(featPickupBtn, field("water_clutch_pickup"));
+    setToggleText(featEntitiesBtn, field("render_entities"));
+    setToggleText(featStructureBtn, field("structure_finder"));
     setToggleText(autoUpdateBtn, iniGet("auto_update", "1") == "0" ? "false" : "true");
     if (settingsAutoUpdateBtn)
         SetWindowTextW(settingsAutoUpdateBtn, iniGet("auto_update", "1") == "0" ? L"Panel auto-update  OFF" : L"Panel auto-update  ON");

@@ -20,7 +20,7 @@ std::vector<PageControl> pageControls;
 HWND playerBox = nullptr, breakToggleBtn = nullptr, placeToggleBtn = nullptr;
 HWND cmdSearchBox = nullptr, cmdListBox = nullptr, cmdPageLabel = nullptr;
 HWND featToolBtn = nullptr, featSwitchBackBtn = nullptr, featEatBtn = nullptr, featClutchBtn = nullptr,
-     featPickupBtn = nullptr, autoUpdateBtn = nullptr;
+     featPickupBtn = nullptr, autoUpdateBtn = nullptr, featEntitiesBtn = nullptr, featStructureBtn = nullptr;
 HWND featEatBelowEdit = nullptr, featClutchMinEdit = nullptr, featPickupDelayEdit = nullptr;
 HWND gatherListView = nullptr, gatherChestsEdit = nullptr, gatherCraftTableEdit = nullptr, gatherCraftFurnaceEdit = nullptr;
 HWND settingsAutoUpdateBtn = nullptr;
@@ -218,6 +218,8 @@ void createControls() {
     featEatBelowEdit = panelEdit(featuresPageMask, L"12", 258, 420, 120, L"Eats below");
     panelButton(featuresPageMask, L"Apply food level", 386, 420, 243, FeatEatBelowApply, 36);
     autoUpdateBtn = panelButton(featuresPageMask, L"ON", 449, 476, 180, AutoUpdateToggle, 36);
+    featEntitiesBtn = panelButton(featuresPageMask, L"ON", 449, 524, 180, FeatToggleEntities, 36);
+    featStructureBtn = panelButton(featuresPageMask, L"ON", 449, 562, 180, FeatToggleStructure, 30);
     featClutchBtn = panelButton(featuresPageMask, L"ON", 873, 252, 180, FeatToggleClutch, 36);
     featPickupBtn = panelButton(featuresPageMask, L"ON", 873, 308, 180, FeatTogglePickup, 36);
     featClutchMinEdit = panelEdit(featuresPageMask, L"5", 685, 364, 120, L"Min fall");
@@ -417,6 +419,8 @@ void paintPanel(HWND hwnd) {
         label(L"EAT BELOW THIS FOOD LEVEL", 258, 404, 360);
         drawText(dc, L"Panel auto-update", rect(258, 480, 185, 22), boldFont, foreground);
         label(L"Check GitHub for a newer release every 6 hours", 258, 502, 185);
+        drawText(dc, L"Entity outlines", rect(258, 528, 185, 22), boldFont, foreground);
+        drawText(dc, L"Structure finder", rect(258, 566, 185, 22), boldFont, foreground);
         drawText(dc, L"Water clutch", rect(685, 256, 185, 22), boldFont, foreground);
         label(L"Place water just before landing and scoop it back", 685, 278, 185);
         drawText(dc, L"Pick the water back up", rect(685, 312, 185, 22), boldFont, foreground);

@@ -8,7 +8,8 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 114> panelCommands{{
+inline constexpr std::array<PanelCommand, 121> panelCommands{{
+    {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
     {"attrs", "attrs", "Dev: log the player's default and current attributes"},
@@ -30,6 +31,7 @@ inline constexpr std::array<PanelCommand, 114> panelCommands{{
     {"ecs", "ecs <Component...>", "Dev: check whether the player has these EnTT components (e.g. IsDeadFlagComponent)"},
     {"ecsdump", "ecsdump <Component> [bytes]", "Dev: log the raw contents of a player's EnTT component"},
     {"elytra", "elytra [reset | repack | supported | x z | x y z]", "Fly with elytra and fireworks to the last goal or given coordinates, then land"},
+    {"enchant", "enchant <station> <itemSlot> <lapisSlot> <option 1-3>; status", "Enchant an item at a registered enchanting table (item and lapis slots are 0-35)"},
     {"entities", "entities", "Dev: list loaded entities"},
     {"eta", "eta", "Estimated time remaining"},
     {"explore", "explore [x z]", "Explore chunks that have never been loaded, in a spiral"},
@@ -37,6 +39,8 @@ inline constexpr std::array<PanelCommand, 114> panelCommands{{
     {"export", "export <name.mcstructure>", "Export the newest selection's loaded blocks and supported states"},
     {"farm", "farm [radius]", "Harvest mature crops and replant them"},
     {"find", "find <block> [block...]", "Show known block locations (loaded chunks and cache)"},
+    {"findbiome", "findbiome <snowy|desert|jungle|savanna|badlands|mushroom|deep_dark|taiga|mangrove|cherry|pale_garden|stop>", "Announce when terrain matching the biome heuristic is detected nearby (travel or #explore to search)"},
+    {"fish", "fish; stop; status", "Fish from nearby water: cast, reel in on a bite, pick up the catch and repeat"},
     {"follow", "follow <players | player <name> | entities | entity <type>>", "Follow players or entities"},
     {"forcecancel", "forcecancel", "Cancel everything, including the current movement"},
     {"gather", "gather [full|remaining] [chest...]; list; status; stop; exclude <item>; include <item>; craft <table> [furnace]", "Mine (and optionally craft) every material of the loaded schematic, depositing at registered chests"},
@@ -52,6 +56,7 @@ inline constexpr std::array<PanelCommand, 114> panelCommands{{
     {"highlight", "highlight <block...> | clear | list", "Outline the chosen block types through walls within highlightBlocksRadius, ores in their drop color"},
     {"history", "history <list|undo [count]|clear>", "Inspect observed bot block changes and conditionally restore supported placements/removals"},
     {"home", "home", "Go home"},
+    {"hub", "hub <x1> <z1> <x2> <z2> [y]", "Preview a Nether hub tunnel between two overworld points (coords are scaled 1:8), then #schematic build it in the Nether"},
     {"inv", "inv [all]", "Dev: show hotbar contents (all: entire inventory)"},
     {"invert", "invert", "Invert the goal (move away from it)"},
     {"ism", "ism [slot...]", "Dev: show ItemStackNetManager state and network IDs"},
@@ -77,6 +82,7 @@ inline constexpr std::array<PanelCommand, 114> panelCommands{{
     {"preview3d", "preview3d output.html", "Export the transformed placement to a local interactive textured viewer"},
     {"proc", "proc", "Show the current process"},
     {"produce", "produce table item additional [supply|-] [delivery|-] [furnace|-] [farmRadius]; status", "Gather, harvest, smelt or craft missing resources and optionally deliver the output"},
+    {"profile", "profile <save|load> <name>; list", "Save or load named settings profiles (dataDir/profiles)"},
     {"protect", "protect <add name entry|modify|both | remove name | list>", "Persist protected zones from the newest selection"},
     {"quarry", "quarry <plan|start [lights]|status|unload location|unload off>", "Excavate selected terrain top-down while preserving an access ramp"},
     {"quiet", "quiet <on|off>", "Dev: hide bot messages in chat (they remain in log.txt)"},
@@ -110,6 +116,7 @@ inline constexpr std::array<PanelCommand, 114> panelCommands{{
     {"terrain", "terrain dump [radius] [below] [above] [x y z]", "Dev: write the blocks around you, as the pathfinder sees them, for offline replay"},
     {"testdiscard", "testdiscard slot expectedItem expectedCount", "Dev: discard an exact Creative test stack through the normal inventory action"},
     {"thisway", "thisway <distance>", "Go straight in the direction you are looking"},
+    {"trade", "trade <giveSlot> <count> [maxTrades]; status", "Trade repeatedly with the nearest villager from an inventory slot"},
     {"trees", "trees [count]", "Harvest complete trees in the selection and replant matching saplings"},
     {"tunnel", "tunnel [height width depth]", "Dig straight ahead (with dimensions: clear the area using the builder)"},
     {"unfault", "unfault", "Re-enable the bot after a caught error"},

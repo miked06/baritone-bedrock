@@ -43,6 +43,7 @@ private:
     int range_ = 0;
     BlockPos center_;
     int tickCount_ = 0;
+    bool waitLogged_ = false;
     std::optional<std::vector<BlockPos>> locations_;
     AsyncScan scan_;
 };

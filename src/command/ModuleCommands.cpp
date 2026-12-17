@@ -11,6 +11,7 @@
 #include "baritone/task/DiagnosticBundle.h"
 #include "baritone/schematic/RoadPlan.h"
 #include "PreviewViewerAssets.h"
+#include "baritone/schematic/Schematic.h"
 #include "baritone/schematic/SchematicExport.h"
 #include "core/Bot.h"
 #include "sdk/Recipes.h"
@@ -35,6 +36,142 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             if (end == std::string::npos) break;
             start = end + 1;
         }
+    }});
+    manager.add({{"fish"}, "fish; stop; status", "Fish from nearby water: cast, reel in on a bite, pick up the catch and repeat", [&bot](const Args& args) {
+        auto& fishing = bot.baritone().fishing();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(fishing.isActive() ? fishing.displayName() : "Fishing idle");
+            if (!fishing.failure().empty()) chat::error(fishing.failure());
+            return;
+        }
+        if (args.size() == 1 && args[0] == "stop") { fishing.onLostControl(); chat::info("Fishing stopped"); return; }
+        if (!args.empty()) throw CommandError("Usage: #fish; stop; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.cancelAll();
+        try { fishing.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info("Fishing started: stand near water with a rod in your hotbar");
+    }});
+    manager.add({{"afk"}, "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #afk on|off|status");
+        if (args[0] == "on") { bot.setAfk(true); chat::info("AFK mode on: a small hop every ~10 seconds while nothing else runs"); }
+        else if (args[0] == "off") { bot.setAfk(false); chat::info("AFK mode off"); }
+        else if (args[0] == "status") chat::info(bot.afkEnabled() ? "AFK mode on" : "AFK mode off");
+        else throw CommandError("Usage: #afk on|off|status");
+    }});
+    manager.add({{"profile"}, "profile <save|load> <name>; list", "Save or load named settings profiles (dataDir/profiles)", [&bot](const Args& args) {
+        const auto profilesDir = paths::dataDir() / "profiles";
+        const auto validName = [](const std::string& name) {
+            return !name.empty() && name.size() <= 32 &&
+                   std::ranges::all_of(name, [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
+        };
+        if (args.size() == 1 && args[0] == "list") {
+            std::error_code ec;
+            std::vector<std::string> names;
+            if (std::filesystem::exists(profilesDir, ec))
+                for (const auto& entry : std::filesystem::directory_iterator(profilesDir, ec))
+                    if (entry.is_regular_file() && entry.path().extension() == ".txt") names.push_back(entry.path().stem().string());
+            std::ranges::sort(names);
+            chat::info(names.empty() ? "No saved profiles" : "Profiles: " + [&] { std::string out; for (const auto& n : names) { if (!out.empty()) out += ", "; out += n; } return out; }());
+            return;
+        }
+        if (args.size() != 2 || (args[0] != "save" && args[0] != "load") || !validName(args[1]))
+            throw CommandError("Usage: #profile save|load <name>; list");
+        std::filesystem::create_directories(profilesDir);
+        const auto file = profilesDir / (args[1] + ".txt");
+        if (args[0] == "save") {
+            if (!baritone::saveSettings(file.string())) throw CommandError("Could not write profile: " + file.string());
+            chat::info("Profile saved: " + args[1]);
+            return;
+        }
+        if (!std::filesystem::exists(file)) throw CommandError("Unknown profile: " + args[1]);
+        const int loaded = baritone::loadSettings(file.string(), true);
+        if (loaded < 0) throw CommandError("Could not read profile: " + file.string());
+        chat::info(std::format("Profile loaded: {} ({} settings)", args[1], loaded));
+    }});
+    manager.add({{"enchant"}, "enchant <station> <itemSlot> <lapisSlot> <option 1-3>; status", "Enchant an item at a registered enchanting table (item and lapis slots are 0-35)", [&bot](const Args& args) {
+        auto& process = bot.baritone().enchant();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? process.displayName() : process.succeeded() ? "Enchanting complete" : "Enchanting idle");
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() != 4) throw CommandError("Usage: #enchant <registeredTable> <itemSlot> <lapisSlot> <option 1-3>; status");
+        bot.prepareTasks();
+        const auto station = bot.baritone().storage().locations().find(args[0]);
+        if (station == bot.baritone().storage().locations().end()) throw CommandError("Register the enchanting table with #storage add first");
+        const int itemSlot = parseInt(args[1], "item slot"), lapisSlot = parseInt(args[2], "lapis slot"), option = parseInt(args[3], "option");
+        bot.cancelAll();
+        try { process.start(station->second, itemSlot, lapisSlot, option); } catch (const std::exception& error) { throw CommandError(error.what()); }
+    }});
+    manager.add({{"trade"}, "trade <giveSlot> <count> [maxTrades]; status", "Trade repeatedly with the nearest villager from an inventory slot", [&bot](const Args& args) {
+        auto& process = bot.baritone().trade();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? process.displayName() : process.succeeded() ? std::format("Trading complete: {} trade(s)", process.trades()) : "Trading idle");
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 2 || args.size() > 3) throw CommandError("Usage: #trade <giveSlot> <count> [maxTrades]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        const int giveSlot = parseInt(args[0], "give slot"), count = parseInt(args[1], "count");
+        const int maxTrades = args.size() == 3 ? parseInt(args[2], "max trades") : 16;
+        bot.cancelAll();
+        try { process.start(giveSlot, count, maxTrades); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info("Trading started: walking to the nearest villager");
+    }});
+    manager.add({{"findbiome"}, "findbiome <snowy|desert|jungle|savanna|badlands|mushroom|deep_dark|taiga|mangrove|cherry|pale_garden|stop>", "Announce when terrain matching the biome heuristic is detected nearby (travel or #explore to search)", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #findbiome <biome|stop>");
+        static const std::array<const char*, 11> biomes{"snowy", "desert", "jungle", "savanna", "badlands", "mushroom",
+                                                        "deep_dark", "taiga", "mangrove", "cherry", "pale_garden"};
+        if (args[0] == "stop") { bot.setBiomeSearch(""); chat::info("Biome search stopped"); return; }
+        if (std::ranges::find(biomes, args[0]) == biomes.end())
+            throw CommandError("Biome must be one of: snowy, desert, jungle, savanna, badlands, mushroom, deep_dark, taiga, mangrove, cherry, pale_garden");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.setBiomeSearch(args[0]);
+        chat::info(std::format("Searching for {}-like terrain (block heuristic). Travel or #explore; detection is announced in chat", args[0]));
+    }});
+    manager.add({{"hub"}, "hub <x1> <z1> <x2> <z2> [y]", "Preview a Nether hub tunnel between two overworld points (coords are scaled 1:8), then #schematic build it in the Nether", [&bot](const Args& args) {
+        if (args.size() != 4 && args.size() != 5) throw CommandError("Usage: #hub <overworldX1> <overworldZ1> <overworldX2> <overworldZ2> [netherY]");
+        const auto scale8 = [](long long value) { return static_cast<int>(value >= 0 ? value / 8 : -((-value + 7) / 8)); };
+        const long long ox1 = parseInt(args[0], "x1"), oz1 = parseInt(args[1], "z1"), ox2 = parseInt(args[2], "x2"), oz2 = parseInt(args[3], "z2");
+        const int y = args.size() == 5 ? parseInt(args[4], "y") : 32;
+        const int x1 = scale8(ox1), z1 = scale8(oz1), x2 = scale8(ox2), z2 = scale8(oz2);
+        const int minX = std::min(x1, x2), maxX = std::max(x1, x2), minZ = std::min(z1, z2), maxZ = std::max(z1, z2);
+        if (maxX - minX > 2048 || maxZ - minZ > 2048) throw CommandError("Hub tunnel would be longer than 2048 Nether blocks per leg");
+        if (y < -60 || y > 110) throw CommandError("Nether tunnel Y must be between -60 and 110");
+        const int sizeX = (maxX - minX) + 5, sizeZ = (maxZ - minZ) + 5, sizeY = 5;
+        const long long volume = 1LL * sizeX * sizeY * sizeZ;
+        if (volume > 2000000) throw CommandError("Hub tunnel preview is too large");
+        enum Palette { Any = -1, Air = 0, Netherrack = 1, PackedIce = 2, Glowstone = 3 };
+        const std::vector<baritone::DesiredBlock> palette = {
+            baritone::DesiredBlock::air(), baritone::DesiredBlock::block("minecraft:netherrack"),
+            baritone::DesiredBlock::block("minecraft:packed_ice"), baritone::DesiredBlock::block("minecraft:glowstone")};
+        std::vector<int> indices(static_cast<std::size_t>(volume), Any);
+        const int originX = minX - 2, originZ = minZ - 2;
+        const int firstLegLength = std::abs(x2 - x1);
+        for (int lx = 0; lx < sizeX; ++lx)
+            for (int lz = 0; lz < sizeZ; ++lz) {
+                const int wx = originX + lx, wz = originZ + lz;
+                const bool onFirst = std::abs(wz - z1) <= 2 && wx >= minX && wx <= maxX;
+                const bool onSecond = std::abs(wx - x2) <= 2 && wz >= minZ && wz <= maxZ;
+                if (!onFirst && !onSecond) continue;
+                const int perp = onFirst && onSecond ? std::min(std::abs(wz - z1), std::abs(wx - x2))
+                                                     : onFirst ? std::abs(wz - z1) : std::abs(wx - x2);
+                const int progress = onFirst ? std::abs(wx - x1) : firstLegLength + std::abs(wz - z1);
+                for (int ly = 0; ly < sizeY; ++ly) {
+                    int cell = Any;
+                    if (ly == 0) cell = perp == 0 ? PackedIce : Netherrack;
+                    else if (ly <= 3) cell = Air;
+                    else cell = (perp == 0 && progress % 8 == 0) ? Glowstone : Netherrack;
+                    indices[(static_cast<std::size_t>(lx) * sizeY + ly) * sizeZ + lz] = cell;
+                }
+            }
+        auto schematic = std::make_shared<baritone::StaticSchematic>(
+            baritone::BlockPos{sizeX, sizeY, sizeZ}, palette, std::move(indices),
+            std::vector<std::string>{"Nether hub tunnel preview; interior cells are air (the tunnel is carved while building)"});
+        if (bot.schematicLoading()) throw CommandError("A schematic is still loading; wait for Loaded first");
+        bot.cancelAll();
+        bot.schematics().load("Nether hub tunnel", std::move(schematic), {originX, y, originZ});
+        chat::info(std::format("Nether hub tunnel preview: {}x{} footprint at nether {}, {}, {} (floor Y). Go to the Nether there and run #schematic build; check #schematic requirements for materials", sizeX, sizeZ, originX, y, originZ));
     }});
     manager.add({{"highlight"}, "highlight <block...> | clear | list", "Outline the chosen block types through walls within highlightBlocksRadius, ores in their drop color", [&bot](const Args& args) {
         auto& settings = baritone::Settings::get();

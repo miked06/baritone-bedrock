@@ -522,6 +522,47 @@ void PathRenderer::render(sdk::LevelRenderer* renderer, sdk::ScreenContext* scre
             widen(lines, overlayLines, s.pathRenderLineWidthPixels);
             depthMode(lines, overlayLines, f.targetedIgnoreDepth);
         }
+        overlayLines = lines.size();
+        if (s.renderEntities) {
+            for (const auto& box : f.entities) addBox(lines, box.min, box.max, color(box.color, 0.8f));
+            widen(lines, overlayLines, 2.0);
+            depthMode(lines, overlayLines, true);
+        }
+        overlayLines = lines.size();
+        if (s.renderSpawnableBlocks) {
+            for (const auto& box : f.spawnable) addBlockBox(lines, box.pos, color(box.color, 0.55f));
+            widen(lines, overlayLines, 1.5);
+            depthMode(lines, overlayLines, true);
+        }
+        if (f.chunkBorders && f.player) {
+            overlayLines = lines.size();
+            const sdk::Color borderColor{0.45f, 0.75f, 1.0f, 0.28f};
+            const int centerX = static_cast<int>(std::floor(f.player->x));
+            const int centerZ = static_cast<int>(std::floor(f.player->z));
+            for (int gx = (centerX / 16) * 16 - 48; gx <= centerX + 48; gx += 16) {
+                if (gx == centerX / 16 * 16) continue;
+                for (int y = f.minY; y < f.maxY; y += 32) {
+                    const int top = std::min(f.maxY, y + 32);
+                    lines.push_back({{static_cast<double>(gx), static_cast<double>(y), static_cast<double>(centerZ - 48)},
+                                     {static_cast<double>(gx), static_cast<double>(y), static_cast<double>(centerZ + 48)}, borderColor});
+                    lines.push_back({{static_cast<double>(gx), static_cast<double>(y), static_cast<double>(centerZ - 48)},
+                                     {static_cast<double>(gx), static_cast<double>(top), static_cast<double>(centerZ - 48)}, borderColor});
+                    (void)top;
+                }
+            }
+            for (int gz = (centerZ / 16) * 16 - 48; gz <= centerZ + 48; gz += 16) {
+                if (gz == centerZ / 16 * 16) continue;
+                for (int y = f.minY; y < f.maxY; y += 32) {
+                    const int top = std::min(f.maxY, y + 32);
+                    lines.push_back({{static_cast<double>(centerX - 48), static_cast<double>(y), static_cast<double>(gz)},
+                                     {static_cast<double>(centerX + 48), static_cast<double>(y), static_cast<double>(gz)}, borderColor});
+                    lines.push_back({{static_cast<double>(centerX - 48), static_cast<double>(y), static_cast<double>(gz)},
+                                     {static_cast<double>(centerX - 48), static_cast<double>(top), static_cast<double>(gz)}, borderColor});
+                    (void)top;
+                }
+            }
+            depthMode(lines, overlayLines, true);
+        }
         const std::size_t clickLines = lines.size();
         if (f.clickTarget) addBlockBox(lines, *f.clickTarget, {0, 1, 1, 0.7f});
         if (f.assistedBlock) addBlockBox(lines,*f.assistedBlock,{1,0.9f,0.1f,0.9f},0.008);

@@ -41,6 +41,9 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
       undo_(*this),
       repair_(*this),
       mending_(*this),
+      fishing_(*this),
+      enchant_(*this),
+      trade_(*this),
       backfill_(*this),
       elytra_(*this),
       inventoryPauser_(*this) {
@@ -72,6 +75,9 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
     control_.registerProcess(&undo_);
     control_.registerProcess(&repair_);
     control_.registerProcess(&mending_);
+    control_.registerProcess(&fishing_);
+    control_.registerProcess(&enchant_);
+    control_.registerProcess(&trade_);
     control_.registerProcess(&backfill_);
     control_.registerProcess(&elytra_);
     control_.registerProcess(&inventoryPauser_);

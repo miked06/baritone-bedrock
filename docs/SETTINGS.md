@@ -18,7 +18,7 @@ Usage in the chat:
 
 Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft:cactus`), colors as `r,g,b`. Changed settings are saved to `%LOCALAPPDATA%\BaritoneBedrock\settings.txt` and loaded again on the next injection.
 
-279 settings.
+290 settings.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -205,6 +205,7 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `replantCrops` | boolean | `true` | Farm: replant crops |
 | `replantNetherWart` | boolean | `false` | Farm: replant nether wart |
 | `farmUsingSelection` | boolean | `false` | Farm only inside the current selection |
+| `farmWaitForGrowth` | boolean | `false` | Farm: keep waiting for crops to grow instead of finishing |
 | `farmMaxScanSize` | integer | `256` | Farm: maximum number of blocks scanned |
 | `extendCacheOnThreshold` | boolean | `false` | Also scan the loaded world when the cache gives few blocks |
 | `skipFailedLayers` | boolean | `false` | Build: skip a layer that can't be built |
@@ -301,3 +302,13 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `gatherCraftTable` | text | *(empty)* | Registered crafting table station used by #gather craft |
 | `gatherCraftFurnace` | text | *(empty)* | Registered furnace station used by #gather craft |
 | `gatherCraftBatch` | integer | `8` | Batch size for crafting gather materials with #produce |
+| `renderEntities` | boolean | `true` | Outline nearby entities through walls |
+| `entitiesRenderRadius` | integer | `48` | Radius of the entity outlines |
+| `renderChunkBorders` | boolean | `false` | Draw chunk borders around the player |
+| `renderSpawnableBlocks` | boolean | `false` | Outline underground spots where mobs can spawn |
+| `spawnableBlocksRadius` | integer | `24` | Radius of the spawnable-spot outlines |
+| `hudShowPosition` | boolean | `false` | HUD: show coordinates above the game's coordinates |
+| `hudShowFps` | boolean | `false` | HUD: show frames per second |
+| `hudShowDimension` | boolean | `false` | HUD: show the dimension name |
+| `hudShowHealthFood` | boolean | `false` | HUD: show health and food level |
+| `structureFinder` | boolean | `true` | Announce structures found while exploring and save waypoints |

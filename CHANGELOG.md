@@ -2,6 +2,33 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.14.0
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. New automation and rendering features, chosen from a gap analysis against Baritone (Java), other Bedrock clients and Bedrock bot frameworks. Built and unit-tested (189 offline tests + importer/command-list checks); the fishing bite detection and the enchant/trade container layouts are not yet confirmed in game (both fail with a slot listing if the layout is unrecognized).
+
+**Quick wins**
+- `farmWaitForGrowth` (off by default, the last Java Baritone setting that was missing): `#farm` stays active while scanned crops are still growing instead of finishing, and harvests them when the periodic rescan sees them ripe.
+- `#afk on|off|status`: a hop every ~10 seconds while nothing else runs, so AFK sessions are not kicked for idling (pauses automatically while a bot process is in control).
+- `#profile save|load <name>` and `#profile list`: named settings profiles under `profiles/`, on top of the per-world settings file.
+
+**Fishing + AFK**
+- `#fish`: finds nearby water in your facing direction, casts a rod from the hotbar (swapping one in from the main inventory if needed, enchanted rods first), reels in when the bobber dips underwater (or after ~35 s), walks over the drops and recasts. `#fish stop` / `#fish status`.
+
+**Rendering / HUD (inspired by Bedrock utility clients)**
+- `renderEntities` (on by default, `entitiesRenderRadius` 48): outlines nearby entities through walls — items yellow, players cyan, hostiles red, everything else green, with per-type sizes (enderman, spider, ghast…).
+- `renderChunkBorders`: chunk boundary curtains around the player within ~48 blocks.
+- `renderSpawnableBlocks` (`spawnableBlocksRadius` 24, off by default): outlines underground air-over-solid cells roofed from the sky where mobs can spawn (sky-exposure approximation; true light levels are not in the snapshot).
+- HUD widgets above the game's coordinates, one setting each (off by default): `hudShowPosition`, `hudShowFps`, `hudShowDimension`, `hudShowHealthFood`, stacked under the looking-at block name in the existing click-through overlay.
+
+**Enchanting + trading**
+- `#enchant <station> <itemSlot> <lapisSlot> <option 1-3>`: enchants an item at a registered enchanting table with the same confirmed-transfer flow as `#repair`, then returns to where it started.
+- `#trade <giveSlot> <count> [maxTrades]`: walks to the nearest adult villager, trades from an inventory slot until the stack or the offer runs out (unspent inputs are taken back), then returns.
+
+**Structures + Nether**
+- `structureFinder` (on by default): while exploring, signature blocks in loaded chunks are counted per chunk column (end portal frames, trial spawners/vaults, end gateways, prismarine bricks, nether bricks, polished blackstone bricks); a detected structure announces itself once per area and saves a `structure` waypoint you can `#wp goto`.
+- `#findbiome <biome>`: block-presence heuristic search over the same scans (snowy, desert, jungle, savanna, badlands, mushroom, deep_dark, taiga, mangrove, cherry, pale_garden); announces when matching terrain is detected nearby. Travel or `#explore` to search.
+- `#hub <x1> <z1> <x2> <z2> [y]`: previews an L-shaped Nether hub tunnel (5 wide, 3 high, packed-ice lane, glowstone every 8 blocks) between two overworld points scaled 1:8, loaded as a schematic placement ready to `#schematic build` in the Nether.
+
 ## 1.13.2
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fixes on top of 1.13.1:

@@ -34,6 +34,9 @@
 #include "baritone/process/UndoProcess.h"
 #include "baritone/process/RepairProcess.h"
 #include "baritone/process/MendingProcess.h"
+#include "baritone/process/FishingProcess.h"
+#include "baritone/process/EnchantProcess.h"
+#include "baritone/process/TradeProcess.h"
 #include "baritone/selection/SelectionManager.h"
 #include "baritone/task/Diagnostics.h"
 
@@ -89,6 +92,9 @@ public:
     UndoProcess& undo() { return undo_; }
     RepairProcess& repair() { return repair_; }
     MendingProcess& mending() { return mending_; }
+    FishingProcess& fishing() { return fishing_; }
+    EnchantProcess& enchant() { return enchant_; }
+    TradeProcess& trade() { return trade_; }
     void autoRestock(bool enabled, std::string source = {});
     bool autoRestockEnabled() const { return autoRestock_; }
     SelectionManager& selections() { return selections_; }
@@ -140,6 +146,9 @@ private:
     UndoProcess undo_;
     RepairProcess repair_;
     MendingProcess mending_;
+    FishingProcess fishing_;
+    EnchantProcess enchant_;
+    TradeProcess trade_;
     SelectionManager selections_;
     BackfillProcess backfill_;
     ElytraProcess elytra_;

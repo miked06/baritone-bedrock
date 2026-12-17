@@ -58,7 +58,8 @@ enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Re
     FeatTogglePickup, FeatPickupDelayApply, AutoUpdateToggle,
     FeatEatBelowEdit, FeatClutchMinEdit, FeatPickupDelayEdit,
     GatherListView, GatherStart, GatherRemaining, GatherStop, GatherCraftApply, GatherRefresh,
-    GatherChestsEdit, GatherCraftTableEdit, GatherCraftFurnaceEdit };
+    GatherChestsEdit, GatherCraftTableEdit, GatherCraftFurnaceEdit,
+    FeatToggleEntities, FeatToggleStructure };
 std::string panelMessage;
 std::wstring wide(const std::string& text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -198,6 +199,8 @@ void action(int id) {
         case FeatToggleEat: toggleSetting(featEatBtn, "autoEat", field("auto_eat")); break;
         case FeatToggleClutch: toggleSetting(featClutchBtn, "autoWaterClutch", field("auto_water_clutch")); break;
         case FeatTogglePickup: toggleSetting(featPickupBtn, "waterClutchPickup", field("water_clutch_pickup")); break;
+        case FeatToggleEntities: toggleSetting(featEntitiesBtn, "renderEntities", field("render_entities")); break;
+        case FeatToggleStructure: toggleSetting(featStructureBtn, "structureFinder", field("structure_finder")); break;
         case FeatEatBelowApply: send("#set autoEatBelow " + utf8(value(featEatBelowEdit))); break;
         case FeatClutchMinApply: send("#set waterClutchMinFall " + utf8(value(featClutchMinEdit))); break;
         case FeatPickupDelayApply: send("#set waterClutchPickupDelayTicks " + utf8(value(featPickupDelayEdit))); break;
@@ -235,6 +238,7 @@ void refresh() {
         constexpr std::array visibleFields{"connection", "version", "world", "dimension", "position",
             "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production",
             "manual_auto_tool", "manual_auto_tool_switch_back", "auto_eat", "auto_water_clutch", "water_clutch_pickup",
+            "render_entities", "structure_finder", "afk",
             "gather_status", "gather_materials"};
         const bool changed = std::any_of(visibleFields.begin(), visibleFields.end(), [&](const char* key) {
             return fields[key] != field(key);

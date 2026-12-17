@@ -47,6 +47,7 @@
 #include "baritone/schematic/SchematicLoadJob.h"
 #include "baritone/schematic/SchematicSurvey.h"
 #include "baritone/process/GatherProcess.h"
+#include "baritone/world/StructureFinder.h"
 #include "baritone/schematic/SchematicExport.h"
 #include "baritone/task/TaskQueue.h"
 #include "baritone/task/Workflow.h"
@@ -2532,6 +2533,18 @@ TEST(gather_classifies_mineable_and_craftable_materials) {
     const auto book = RecipeBook::vanillaBasics();
     CHECK(baritone::GatherProcess::isCraftable("minecraft:stick", book));
     CHECK(!baritone::GatherProcess::isCraftable("minecraft:bedrock", book));
+}
+
+TEST(structure_classification_uses_signature_thresholds) {
+    CHECK(!baritone::classifyStructure({}).has_value());
+    CHECK(!baritone::classifyStructure({{"minecraft:end_portal_frame", 3}}).has_value());
+    CHECK(baritone::classifyStructure({{"minecraft:end_portal_frame", 4}}) == std::optional<std::string>("Stronghold"));
+    CHECK(baritone::classifyStructure({{"minecraft:vault", 1}}) == std::optional<std::string>("Trial Chambers"));
+    CHECK(baritone::classifyStructure({{"minecraft:end_gateway", 1}}) == std::optional<std::string>("End Gateway"));
+    CHECK(baritone::classifyStructure({{"minecraft:nether_bricks", 48}}) == std::optional<std::string>("Nether Fortress"));
+    CHECK(baritone::biomeHeuristicMatches("desert", {{"minecraft:cactus", 4}, {"minecraft:sand", 200}}));
+    CHECK(!baritone::biomeHeuristicMatches("desert", {{"minecraft:cactus", 1}, {"minecraft:sand", 200}}));
+    CHECK(baritone::biomeHeuristicMatches("deep_dark", {{"minecraft:sculk", 9}}));
 }
 
 TEST(schematic_survey_full_counts_the_whole_placement) {

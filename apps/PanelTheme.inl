@@ -167,7 +167,8 @@ void paintButton(const DRAWITEMSTRUCT& item) {
     const bool primary = id == Send || id == Go || id == Mine || id == Preview || id == BuildNow ||
         id == TaskRun || id == FlowApply || id == MapGo;
     const bool toggle = id == ToggleBreak || id == TogglePlace || id == FeatToggleTool || id == FeatToggleSwitchBack ||
-        id == FeatToggleEat || id == FeatToggleClutch || id == FeatTogglePickup || id == AutoUpdateToggle;
+        id == FeatToggleEat || id == FeatToggleClutch || id == FeatTogglePickup || id == AutoUpdateToggle ||
+        id == FeatToggleEntities || id == FeatToggleStructure;
     const std::wstring text = value(item.hwndItem);
     const bool toggleOn = toggle && text.size() >= 2 && text.compare(text.size() - 2, 2, L"ON") == 0;
 

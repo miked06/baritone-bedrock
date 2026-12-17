@@ -1,5 +1,6 @@
 #include "platform/LookingAtHud.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <vector>
@@ -125,14 +126,28 @@ void LookingAtHud::redraw() {
     HDC screenDc = GetDC(nullptr);
     HDC measureDc = CreateCompatibleDC(screenDc);
     HFONT oldFont = static_cast<HFONT>(SelectObject(measureDc, font));
-    SIZE extent{0, 0};
-    GetTextExtentPoint32W(measureDc, text.c_str(), static_cast<int>(text.size()), &extent);
+    // Multi-line HUD: split on '\n', measure the widest line.
+    std::vector<std::wstring> hudLines;
+    for (std::size_t start = 0; start <= text.size();) {
+        const std::size_t end = text.find(L'\n', start);
+        hudLines.push_back(text.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start));
+        if (end == std::wstring::npos) break;
+        start = end + 1;
+    }
+    if (hudLines.empty()) hudLines.push_back(text);
+    int widest = 0;
+    for (const auto& line : hudLines) {
+        SIZE extent{0, 0};
+        GetTextExtentPoint32W(measureDc, line.c_str(), static_cast<int>(line.size()), &extent);
+        widest = std::max(widest, static_cast<int>(extent.cx));
+    }
     SelectObject(measureDc, oldFont);
     DeleteDC(measureDc);
 
     const int pad = static_cast<int>(std::lround(6.0 * scale)) + 2;
-    const int width = extent.cx + pad * 2;
-    const int height = fontHeight + pad;
+    const int lineHeight = fontHeight + std::max(2, static_cast<int>(std::lround(4.0 * scale)));
+    const int width = widest + pad * 2;
+    const int height = lineHeight * static_cast<int>(hudLines.size()) + pad;
     DibBitmap dib;
     dib.width = width;
     dib.height = height;
@@ -156,9 +171,15 @@ void LookingAtHud::redraw() {
     // shadow becomes a translucent halo, untouched pixels stay transparent.
     const int shadow = std::max(1, static_cast<int>(std::lround(scale)));
     SetTextColor(dib.dc, RGB(48, 48, 48));
-    TextOutW(dib.dc, pad + shadow, pad / 2 + shadow, text.c_str(), static_cast<int>(text.size()));
+    for (std::size_t i = 0; i < hudLines.size(); ++i) {
+        const int y = pad / 2 + static_cast<int>(i) * lineHeight;
+        TextOutW(dib.dc, pad + shadow, y + shadow, hudLines[i].c_str(), static_cast<int>(hudLines[i].size()));
+    }
     SetTextColor(dib.dc, RGB(255, 255, 255));
-    TextOutW(dib.dc, pad, pad / 2, text.c_str(), static_cast<int>(text.size()));
+    for (std::size_t i = 0; i < hudLines.size(); ++i) {
+        const int y = pad / 2 + static_cast<int>(i) * lineHeight;
+        TextOutW(dib.dc, pad, y, hudLines[i].c_str(), static_cast<int>(hudLines[i].size()));
+    }
     SelectObject(dib.dc, oldFont2);
     SelectObject(dib.dc, oldBitmap);
 

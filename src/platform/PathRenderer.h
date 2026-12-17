@@ -39,6 +39,14 @@ public:
         bool targetedIgnoreDepth = true;
         std::vector<ColoredBox> dangerous;           // renderDangerousBlocks
         std::vector<ColoredBox> highlighted;         // #highlight
+        struct EntityBox {
+            baritone::Vec3d min, max;
+            baritone::Color color;
+        };
+        std::vector<EntityBox> entities;             // renderEntities
+        std::vector<ColoredBox> spawnable;           // renderSpawnableBlocks
+        bool chunkBorders = false;                   // renderChunkBorders
+        int minY = -64, maxY = 320;
         std::optional<baritone::BlockPos> assistedBlock;
         std::optional<std::pair<baritone::BlockPos, baritone::BlockPos>> schematicBounds;
         std::shared_ptr<const std::vector<baritone::SchematicWorkspace::PreviewCell>> schematicPreview;

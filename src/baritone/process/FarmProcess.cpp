@@ -250,6 +250,25 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     }
     if (goals.empty()) {
         if (!harvestBlock_.empty()) return PathingCommand{nullptr, PathingCommandType::RequestPause};
+        // farmWaitForGrowth (Java): stay active while scanned crops are still
+        // growing instead of finishing; the periodic rescan above picks them
+        // up when they ripen.
+        if (st.farmWaitForGrowth) {
+            bool anyGrowing = false;
+            for (const BlockPos& pos : *locations_) {
+                if (range_ != 0 && pos.distSq(center_) > static_cast<int64_t>(range_) * range_) continue;
+                const BlockProps& p = ctx.props(pos.x, pos.y, pos.z);
+                if (p.matureGrowth > 0 && p.growth < p.matureGrowth) { anyGrowing = true; break; }
+            }
+            if (anyGrowing) {
+                if (!waitLogged_) {
+                    waitLogged_ = true;
+                    baritone_.logDirect("Farm: no ripe crops right now; waiting for growth (farmWaitForGrowth)");
+                }
+                return PathingCommand{nullptr, PathingCommandType::RequestPause};
+            }
+        }
+        waitLogged_ = false;
         onLostControl();
         baritone_.logDirect("Farming complete: no eligible crops or planting spots remain");
         return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};

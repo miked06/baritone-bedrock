@@ -13,6 +13,7 @@
 #include "baritone/cache/WorldScanner.h"
 #include "baritone/utils/RayTrace.h"
 #include "baritone/world/BlockStateInterface.h"
+#include "baritone/world/StructureFinder.h"
 #include "core/Chat.h"
 #include "core/Log.h"
 #include "hooks/GameHooks.h"
@@ -352,33 +353,70 @@ std::string Bot::autoDiagText() {
 
 // ------------------------------------------------------------ lookingAtHud
 
+void Bot::tickAfk() {
+    if (!afkEnabled_ || !player_.valid()) return;
+    if (input_.controlling() || (baritone_ && baritone_->control().mostRecentInControl())) return;
+    if (ticks_ < nextAfkJumpTick_) return;
+    nextAfkJumpTick_ = ticks_ + 200;  // a hop every ~10 s keeps the session alive
+    input_.set(Key::Jump, true);
+    input_.setControlling(true);
+}
+
 void Bot::tickLookingHud() {
     const auto& settings = Settings::get();
+    // FPS counter (tickLookingHud runs every frame).
+    static ULONGLONG fpsWindowStart = 0;
+    static int fpsFrames = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (!fpsWindowStart) fpsWindowStart = now;
+    if (++fpsFrames >= 1 && now - fpsWindowStart >= 1000) {
+        fpsValue_ = fpsFrames;
+        fpsFrames = 0;
+        fpsWindowStart = now;
+    }
     auto* client = sdk::ClientInstance::get();
     auto* localPlayer = client ? client->localPlayer() : nullptr;
-    std::optional<std::wstring> text;
+    std::vector<std::wstring> lines;
     std::optional<RECT> rect;
     bool show = false;
-    if (settings.lookingAtHud && localPlayer && player_.valid() && client->cursorGrabbedFlag() &&
-        gameWindowForeground()) {
-        if (auto* level = player_.level()) {
-            const sdk::HitResult* hit = level->hitResult();
-            auto snapshot = platform::WorldTracker::get().snapshot();
-            if (mem::isReadable(hit, sizeof(sdk::HitResult)) && hit->type == 0 && snapshot) {
-                BlockStateInterface blocks(snapshot);
-                const auto& props = blocks.props(hit->block.x, hit->block.y, hit->block.z);
-                if (props.type != BlockType::Air && !props.name.empty()) {
-                    text = L"Block: " + std::wstring([&] {
-                               const std::string pretty = prettyBlockName(props.name);
-                               return std::wstring(pretty.begin(), pretty.end());
-                           }());
-                    show = true;
+    const bool anyWidget = settings.lookingAtHud || settings.hudShowPosition || settings.hudShowFps ||
+                           settings.hudShowDimension || settings.hudShowHealthFood;
+    if (anyWidget && localPlayer && player_.valid() && client->cursorGrabbedFlag() && gameWindowForeground()) {
+        const auto wideOf = [](const std::string& value) { return std::wstring(value.begin(), value.end()); };
+        if (settings.lookingAtHud) {
+            if (auto* level = player_.level()) {
+                const sdk::HitResult* hit = level->hitResult();
+                auto snapshot = platform::WorldTracker::get().snapshot();
+                if (mem::isReadable(hit, sizeof(sdk::HitResult)) && hit->type == 0 && snapshot) {
+                    BlockStateInterface blocks(snapshot);
+                    const auto& props = blocks.props(hit->block.x, hit->block.y, hit->block.z);
+                    if (props.type != BlockType::Air && !props.name.empty())
+                        lines.push_back(L"Block: " + wideOf(prettyBlockName(props.name)));
                 }
             }
         }
+        if (settings.hudShowPosition) {
+            const Vec3d pos = player_.position();
+            lines.push_back(std::format(L"XYZ: {:.0f} / {:.0f} / {:.0f}",
+                                         std::floor(pos.x), std::floor(pos.y), std::floor(pos.z)));
+        }
+        if (settings.hudShowDimension) {
+            const int dimension = platform::WorldTracker::get().dimension();
+            lines.push_back(L"Dimension: " +
+                            wideOf(dimension == 1 ? "Nether" : dimension == 2 ? "The End" : "Overworld"));
+        }
+        if (settings.hudShowFps) lines.push_back(std::format(L"FPS: {}", fpsValue_));
+        if (settings.hudShowHealthFood)
+            lines.push_back(std::format(L"Health: {:.0f}  Food: {}", player_.health(), player_.foodLevel()));
         rect = gameClientRect();
+        show = rect.has_value();
     }
-    lookingHud_.update(text.value_or(L""), rect.value_or(RECT{0, 0, 0, 0}), show && rect.has_value(),
+    std::wstring text;
+    for (const auto& line : lines) {
+        if (!text.empty()) text += L'\n';
+        text += line;
+    }
+    lookingHud_.update(text, rect.value_or(RECT{0, 0, 0, 0}), show && !lines.empty(),
                        settings.lookingAtHudX, settings.lookingAtHudY, settings.lookingAtHudScale);
 }
 
@@ -392,6 +430,7 @@ void Bot::refreshRenderScans() {
     dangerousBoxes_.clear();
     highlightBoxes_.clear();
     targetedBoxes_.clear();
+    entityBoxes_.clear();
     if (!snapshot || !player_.valid() || !baritone_) return;
 
     const Vec3d feet = player_.position();
@@ -480,6 +519,137 @@ void Bot::refreshRenderScans() {
         };
         std::ranges::sort(highlightBoxes_, [&](const auto& a, const auto& b) { return distSq(a) < distSq(b); });
         if (highlightBoxes_.size() > 384) highlightBoxes_.resize(384);
+    }
+
+    // renderEntities: boxes around nearby entities (items tiny, players cyan,
+    // hostiles red, everything else green).
+    if (settings.renderEntities) {
+        static constexpr const char* hostileParts[] = {
+            "zombie", "skeleton", "spider", "creeper", "enderman", "blaze", "ghast", "witch", "piglin",
+            "drowned", "husk", "stray", "phantom", "warden", "silverfish", "endmite", "guardian", "wither",
+            "ravager", "pillager", "vindicator", "evoker", "vex", "bogged", "breeze", "hoglin", "zoglin"};
+        const int radius = std::clamp(settings.entitiesRenderRadius, 0, 256);
+        struct Candidate {
+            platform::PathRenderer::Frame::EntityBox box;
+            double distance = 0;
+        };
+        std::vector<Candidate> candidates;
+        for (const auto& entity : player_.entities()) {
+            const double distance = (entity.position - feet).lengthSq();
+            if (distance > static_cast<double>(radius) * radius) continue;
+            double width = 0.8, height = 1.8;
+            Color tint{80, 255, 120};
+            if (entity.isItem) {
+                width = height = 0.4;
+                tint = {255, 220, 0};
+            } else if (entity.isPlayer) {
+                tint = {0, 220, 255};
+            } else {
+                for (const char* part : hostileParts)
+                    if (entity.type.find(part) != std::string::npos) { tint = {255, 60, 60}; break; }
+                if (entity.type.contains("enderman") || entity.type.contains("warden")) height = 2.9;
+                else if (entity.type.contains("spider")) { width = 1.4; height = 0.9; }
+                else if (entity.type.contains("ghast")) { width = height = 4.0; }
+                else if (entity.type.contains("phantom")) { width = 2.0; height = 0.9; }
+                else if (entity.type.contains("ravager")) { width = 1.8; height = 2.2; }
+                else if (entity.type.contains("slime") || entity.type.contains("magma_cube")) { width = height = 0.8; }
+            }
+            const Vec3d& pos = entity.position;
+            candidates.push_back({{{pos.x - width / 2, pos.y, pos.z - width / 2},
+                                   {pos.x + width / 2, pos.y + height, pos.z + width / 2}, tint},
+                                  distance});
+        }
+        std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+        if (candidates.size() > 128) candidates.resize(128);
+        for (auto& candidate : candidates) entityBoxes_.push_back(candidate.box);
+    }
+
+    // renderSpawnableBlocks: underground cells a mob could spawn in (air over
+    // solid, roofed from the sky). True light levels are not in the snapshot,
+    // so this is the sky-exposure approximation, refreshed on its own cadence.
+    if (!settings.renderSpawnableBlocks) {
+        spawnableBoxes_.clear();
+    } else if (ticks_ - lastSpawnScanTick_ >= 40) {
+        lastSpawnScanTick_ = ticks_;
+        spawnableBoxes_.clear();
+        const int radius = std::clamp(settings.spawnableBlocksRadius, 0, 48);
+        const int topY = std::min(snapshot->maxY() - 1, cy + 24);
+        for (int x = cx - radius; x <= cx + radius && spawnableBoxes_.size() < 256; ++x)
+            for (int z = cz - radius; z <= cz + radius && spawnableBoxes_.size() < 256; ++z) {
+                if (!blocks.isLoadedLive(x, z)) continue;
+                bool skyBlocked = false;
+                for (int y = topY; y > snapshot->minY(); --y) {
+                    const BlockProps& props = blocks.props(x, y, z);
+                    if (!skyBlocked) {
+                        if (props.collides) skyBlocked = true;
+                        continue;
+                    }
+                    if (props.type == BlockType::Air && blocks.props(x, y - 1, z).collides) {
+                        spawnableBoxes_.push_back({{x, y, z}, {190, 90, 255}});
+                        break;
+                    }
+                }
+            }
+    }
+
+    // structureFinder + #findbiome: count signature blocks per chunk column on
+    // a slow cadence (the upward range is clamped per dimension to bound cost).
+    if ((settings.structureFinder || !biomeSearch_.empty()) && ticks_ - lastStructureScanTick_ >= 60) {
+        lastStructureScanTick_ = ticks_;
+        static const std::unordered_set<std::string> wanted = [] {
+            std::unordered_set<std::string> names;
+            for (const auto& name : structureSignatureBlocks()) names.insert(name);
+            for (const auto& name : biomeHeuristicBlocks()) names.insert(name);
+            return names;
+        }();
+        const int dimension = snapshot->dimension();
+        const int yMax = dimension == 2 ? std::min(snapshot->maxY(), 160) : dimension == 1 ? 96 : 64;
+        const int yMin = snapshot->minY();
+        const auto& registry = BlockRegistry::get();
+        std::map<std::string, int> aggregate;
+        const int centerChunkX = cx >> 4, centerChunkZ = cz >> 4;
+        for (int chunkX = centerChunkX - 3; chunkX <= centerChunkX + 3; ++chunkX)
+            for (int chunkZ = centerChunkZ - 3; chunkZ <= centerChunkZ + 3; ++chunkZ) {
+                const auto chunk = snapshot->chunk(chunkX, chunkZ);
+                if (!chunk) continue;
+                std::map<std::string, int> counts;
+                for (int x = chunkX * 16; x < chunkX * 16 + 16; ++x)
+                    for (int z = chunkZ * 16; z < chunkZ * 16 + 16; ++z)
+                        for (int y = yMin; y < yMax; ++y) {
+                            const auto& props = registry.props(chunk->get(x & 15, y, z & 15));
+                            if (wanted.contains(props.name)) counts[props.name]++;
+                        }
+                for (const auto& [name, count] : counts) aggregate[name] += count;
+                if (settings.structureFinder) {
+                    if (const auto type = classifyStructure(counts)) {
+                        const int centerX = chunkX * 16 + 8, centerZ = chunkZ * 16 + 8;
+                        const std::string key = std::format("{}|{}|{}|{}", *type, dimension, centerX >> 6, centerZ >> 6);
+                        if (announcedStructures_.insert(key).second) {
+                            std::string slug;
+                            for (char ch : *type) {
+                                if (ch == ' ' || ch == '(' || ch == ')') slug += '_';
+                                else slug += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                            }
+                            while (!slug.empty() && slug.back() == '_') slug.pop_back();
+                            baritone::Waypoint waypoint;
+                            waypoint.tag = "structure";
+                            waypoint.name = std::format("{}_at_{}_{}_{}", slug, centerX, cy, centerZ);
+                            waypoint.pos = {centerX, cy, centerZ};
+                            waypoint.dimension = dimension;
+                            waypoint.createdAt = std::chrono::duration_cast<std::chrono::seconds>(
+                                                     std::chrono::system_clock::now().time_since_epoch())
+                                                     .count();
+                            waypoints_.add(waypoint);
+                            chat::info(std::format("Structure detected: {} around {}, {}, {} (waypoint '{}' saved)",
+                                                    *type, centerX, cy, centerZ, waypoint.name));
+                        }
+                    }
+                }
+            }
+        if (!biomeSearch_.empty() && biomeHeuristicMatches(biomeSearch_, aggregate)) {
+            chat::info(std::format("#findbiome: {}-like terrain detected around {}, {}, {}", biomeSearch_, cx, cy, cz));
+            biomeSearch_.clear();
+        }
     }
 }
 

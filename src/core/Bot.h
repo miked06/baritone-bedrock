@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 #include "baritone/Baritone.h"
 #include "baritone/cache/Waypoints.h"
@@ -108,6 +109,12 @@ public:
     // What #autodiag prints about the manual automation features.
     std::string autoDiagText();
     std::string gatherListStatus();
+    // #afk: periodic jump pulse so the player is not kicked for idling.
+    void setAfk(bool enabled) { afkEnabled_ = enabled; nextAfkJumpTick_ = 0; }
+    bool afkEnabled() const { return afkEnabled_; }
+    // #findbiome: announce (once) when the heuristic matches nearby.
+    void setBiomeSearch(std::string biome) { biomeSearch_ = std::move(biome); }
+    const std::string& biomeSearch() const { return biomeSearch_; }
 
     // #sel pos1 waiting for its pos2 (the selections themselves are in baritone().selections()).
     std::optional<baritone::BlockPos>& selectionPos1() { return selectionPos1_; }
@@ -190,6 +197,7 @@ private:
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
+    void tickAfk();
     void refreshRenderScans();
     void resetAutoFeatures();
     double clutchFallDistance() const;
@@ -214,8 +222,17 @@ private:
     platform::LookingAtHud lookingHud_;
     // cached render scans (dangerous / highlighted / targeted blocks)
     std::vector<platform::PathRenderer::Frame::ColoredBox> dangerousBoxes_, highlightBoxes_;
+    std::vector<platform::PathRenderer::Frame::EntityBox> entityBoxes_;
+    std::vector<platform::PathRenderer::Frame::ColoredBox> spawnableBoxes_;
     std::vector<baritone::BlockPos> targetedBoxes_;
     uint64_t lastScanTick_ = 0;
+    uint64_t lastStructureScanTick_ = 0;
+    uint64_t lastSpawnScanTick_ = 0;
+    bool afkEnabled_ = false;
+    uint64_t nextAfkJumpTick_ = 0;
+    std::string biomeSearch_;
+    std::unordered_set<std::string> announcedStructures_;
+    int fpsValue_ = 0;
     uint64_t gatherListRevision_ = UINT64_MAX;
     std::vector<std::pair<std::string, int>> gatherListCache_;
     void tickHistory();

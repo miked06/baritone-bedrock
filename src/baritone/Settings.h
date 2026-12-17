@@ -213,6 +213,7 @@ struct Color {
     X(bool, replantCrops, true, "Farm: replant crops") \
     X(bool, replantNetherWart, false, "Farm: replant nether wart") \
     X(bool, farmUsingSelection, false, "Farm only inside the current selection") \
+    X(bool, farmWaitForGrowth, false, "Farm: keep waiting for crops to grow instead of finishing") \
     X(int, farmMaxScanSize, 256, "Farm: maximum number of blocks scanned") \
     X(bool, extendCacheOnThreshold, false, "Also scan the loaded world when the cache gives few blocks") \
     X(bool, skipFailedLayers, false, "Build: skip a layer that can't be built") \
@@ -309,7 +310,18 @@ struct Color {
     X(BlockList, gatherExclude, BlockList(), "Materials excluded from #gather") \
     X(std::string, gatherCraftTable, "", "Registered crafting table station used by #gather craft") \
     X(std::string, gatherCraftFurnace, "", "Registered furnace station used by #gather craft") \
-    X(int, gatherCraftBatch, 8, "Batch size for crafting gather materials with #produce")
+    X(int, gatherCraftBatch, 8, "Batch size for crafting gather materials with #produce") \
+    /* ---- added for 1.14.0 ---- */ \
+    X(bool, renderEntities, true, "Outline nearby entities through walls") \
+    X(int, entitiesRenderRadius, 48, "Radius of the entity outlines") \
+    X(bool, renderChunkBorders, false, "Draw chunk borders around the player") \
+    X(bool, renderSpawnableBlocks, false, "Outline underground spots where mobs can spawn") \
+    X(int, spawnableBlocksRadius, 24, "Radius of the spawnable-spot outlines") \
+    X(bool, hudShowPosition, false, "HUD: show coordinates above the game's coordinates") \
+    X(bool, hudShowFps, false, "HUD: show frames per second") \
+    X(bool, hudShowDimension, false, "HUD: show the dimension name") \
+    X(bool, hudShowHealthFood, false, "HUD: show health and food level") \
+    X(bool, structureFinder, true, "Announce structures found while exploring and save waypoints")
 
 struct Settings {
 #define BARITONE_SETTING_FIELD(type, name, def, desc) type name = def;

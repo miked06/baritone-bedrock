@@ -113,6 +113,8 @@ void Bot::cancelAll() {
     testAction_.reset();
     manualLook_.reset();
     if (gather_) gather_->stop();
+    afkEnabled_ = false;
+    biomeSearch_.clear();
     resetAutoFeatures();
     if (baritone_) baritone_->cancelEverything();
     releaseControl();
@@ -580,6 +582,9 @@ void Bot::onTick(void* level) {
                 liveSettings.autoWaterClutch ? "true" : "false", liveSettings.waterClutchMinFall,
                 liveSettings.waterClutchPickup ? "true" : "false", liveSettings.waterClutchPickupDelayTicks,
                 gatherActive() ? "true" : "false");
+            status += std::format("render_entities={}\nstructure_finder={}\nafk={}\n",
+                                  liveSettings.renderEntities ? "true" : "false",
+                                  liveSettings.structureFinder ? "true" : "false", afkEnabled_ ? "true" : "false");
             if (gather_) status += "gather_status=" + gather_->statusText() + "\n";
             const std::string gatherMaterials = gatherListStatus();
             if (!gatherMaterials.empty()) status += "gather_materials=" + gatherMaterials + "\n";
@@ -589,6 +594,7 @@ void Bot::onTick(void* level) {
     }
     const baritone::MovementState& out = baritone_->controls();
     applyOutput(out, !clickSelection_.active() && (out.inputs.any() || out.target.rotation.has_value()));
+    tickAfk();
 
     auto& pathing = baritone_->pathing();
     refreshRenderScans();
@@ -597,6 +603,13 @@ void Bot::onTick(void* level) {
     frame.targetedIgnoreDepth = baritone::Settings::get().renderTargetedBlocksIgnoreDepth;
     frame.dangerous = dangerousBoxes_;
     frame.highlighted = highlightBoxes_;
+    frame.entities = entityBoxes_;
+    frame.spawnable = spawnableBoxes_;
+    frame.chunkBorders = baritone::Settings::get().renderChunkBorders;
+    if (auto snap = tracker.snapshot()) {
+        frame.minY = snap->minY();
+        frame.maxY = snap->maxY();
+    }
     if(assistHint_)frame.assistedBlock=assistHint_->position;
     frame.path = pathing.currentPathPositions();
     frame.pathPreview = pathPreview_;
