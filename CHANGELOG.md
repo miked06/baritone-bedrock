@@ -2,6 +2,12 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.13.2
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fixes on top of 1.13.1:
+
+- The control panel's GitHub release parsing assumed pretty-printed JSON (`"tag_name": "..."`), but the API returns minified JSON (`"tag_name":"..."`), so update checks always failed and "Inject" could not download the DLL when none was installed. The parser now tolerates both, and the asset lookup reads each asset's `browser_download_url` from its own object. Verified end to end against the live release (latest tag read, `BaritoneBedrock.dll` downloaded from the release assets). Note: panels from 1.13.0/1.13.1 cannot auto-update themselves because of this bug; download 1.13.2 manually once.
+
 ## 1.13.1
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fixes on top of 1.13.0:

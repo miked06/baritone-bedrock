@@ -166,12 +166,28 @@ bool httpDownload(const std::string& urlUtf8, const std::filesystem::path& targe
 }
 
 std::string jsonStringField(const std::string& json, const std::string& field, std::size_t startAt = 0) {
-    const std::string needle = "\"" + field + "\": \"";
+    // GitHub's API returns minified JSON ("tag_name":"v1.13.1", no spaces), so
+    // tolerate optional whitespace around the colon.
+    const std::string needle = "\"" + field + "\"";
     const auto at = json.find(needle, startAt);
     if (at == std::string::npos) return {};
-    const auto begin = at + needle.size();
-    const auto end = json.find('"', begin);
-    return end == std::string::npos ? std::string{} : json.substr(begin, end - begin);
+    const auto colon = json.find(':', at + needle.size());
+    if (colon == std::string::npos) return {};
+    std::size_t begin = colon + 1;
+    while (begin < json.size() && (json[begin] == ' ' || json[begin] == '\t')) ++begin;
+    if (begin >= json.size() || json[begin] != '"') return {};
+    ++begin;
+    std::string out;
+    for (std::size_t i = begin; i < json.size(); ++i) {
+        if (json[i] == '\\' && i + 1 < json.size()) {
+            out += json[++i];
+        } else if (json[i] == '"') {
+            return out;
+        } else {
+            out += json[i];
+        }
+    }
+    return {};
 }
 
 int compareVersions(std::string_view a, std::string_view b) {
@@ -211,11 +227,31 @@ bool fetchLatestRelease(ReleaseAssets& out) {
     out.tag = jsonStringField(json, "tag_name");
     if (out.tag.starts_with('v')) out.tag.erase(out.tag.begin());
     for (const char* asset : {"BaritoneControlPanel.exe", "BaritoneBedrock.dll", "BaritoneBedrock.pdb"}) {
-        const std::string needle = std::string("\"name\": \"") + asset + "\"";
-        const auto at = json.find(needle);
-        if (at == std::string::npos) continue;
-        const std::string url = jsonStringField(json, "browser_download_url", at);
-        if (!url.empty()) out.downloads[asset] = url;
+        // Find this asset's object by its "name" value, then take the
+        // browser_download_url that follows it inside the same object.
+        std::size_t at = 0;
+        while (true) {
+            const std::size_t nameAt = json.find("\"name\"", at);
+            if (nameAt == std::string::npos) break;
+            // Reuse the tolerant field reader from this position: temporarily
+            // search from nameAt by extracting the value at the colon.
+            const auto colon = json.find(':', nameAt + 6);
+            std::string value;
+            if (colon != std::string::npos) {
+                std::size_t begin = colon + 1;
+                while (begin < json.size() && (json[begin] == ' ' || json[begin] == '\t')) ++begin;
+                if (begin < json.size() && json[begin] == '"') {
+                    const auto end = json.find('"', begin + 1);
+                    if (end != std::string::npos) value = json.substr(begin + 1, end - begin - 1);
+                }
+            }
+            if (value == asset) {
+                const std::string url = jsonStringField(json, "browser_download_url", nameAt);
+                if (!url.empty()) out.downloads[asset] = url;
+                break;
+            }
+            at = nameAt + 6;
+        }
     }
     return !out.tag.empty();
 }
