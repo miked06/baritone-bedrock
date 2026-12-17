@@ -116,6 +116,19 @@ is `0x105CD4A0` (preview `0x7E04BA0`, take `0x7E05140`), both read live from
 the running game and verified against the dump. `Level::getRuntimeActorList`
 is still vtable `0x145`; `Level::name()` offsets are unchanged.
 
+## Reverse engineering notes (26.71)
+
+Windows package `1.26.7101.0`. All 27 signatures still match uniquely; only the
+fixed references moved (controller tables `+0x28230`, their handlers `+0x25A30`).
+Crafting table `0x105F61C0`, anvil `0x105F4CB0`, grindstone `0x105F56D0`, scene
+pop `0xEF7920`, canonical empty stack `0x13A0E600` with `ItemStack` table
+`0x1029F550`. `profilecheck.py` passes 11/11. Two runtime-resolved layouts:
+the hit result is read through the getter at `Level` vtable `0x14F` (its member
+offset is decoded from the getter body: `+0x1F0` on 26.70, `+0x1E8` on 26.71),
+and the world save id is found by trying `Level+0x260` then `Level+0x258`
+against the local save folders (the matched offset is cached). The
+inventory-key handler and recipe-book select replay remain unported.
+
 ## Reverse engineering notes (26.65)
 
 Windows package `1.26.6501.0` retains the 27 unique signatures and the verified

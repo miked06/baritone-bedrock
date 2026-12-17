@@ -494,6 +494,34 @@ void PathRenderer::render(sdk::LevelRenderer* renderer, sdk::ScreenContext* scre
         }
         widen(lines, selectionLines, s.selectionLineWidth);
         depthMode(lines, selectionLines, s.renderSelectionIgnoreDepth);
+        // renderDangerousBlocks, #highlight and renderTargetedBlocks: outlines
+        // through walls (targeted unless its ignore-depth setting is off).
+        std::size_t overlayLines = lines.size();
+        if (s.renderDangerousBlocks) {
+            for (const auto& box : f.dangerous) addBlockBox(lines, box.pos, color(box.color, 0.85f));
+            widen(lines, overlayLines, 2.5);
+            depthMode(lines, overlayLines, true);
+        }
+        overlayLines = lines.size();
+        if (!f.highlighted.empty()) {
+            for (const auto& box : f.highlighted) addBlockBox(lines, box.pos, color(box.color, 0.8f));
+            widen(lines, overlayLines, 2.0);
+            depthMode(lines, overlayLines, true);
+        }
+        overlayLines = lines.size();
+        if (s.renderTargetedBlocks && !f.targeted.empty()) {
+            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count();
+            const float pulse = 0.6f + 0.3f * static_cast<float>(
+                std::sin(static_cast<double>((ns / 1000000LL) % 2000LL) / 2000.0 * std::numbers::pi * 2));
+            for (std::size_t i = 0; i < f.targeted.size(); ++i) {
+                const bool bold = i == 0;  // closest target gets the bolder box
+                addBlockBox(lines, f.targeted[i], color(s.colorTargetedBlocks, bold ? 0.95f : pulse), bold ? 0.012 : 0.004);
+                if (bold) addBlockBox(lines, f.targeted[i], color(s.colorTargetedBlocks, 0.4f), 0.02);
+            }
+            widen(lines, overlayLines, s.pathRenderLineWidthPixels);
+            depthMode(lines, overlayLines, f.targetedIgnoreDepth);
+        }
         const std::size_t clickLines = lines.size();
         if (f.clickTarget) addBlockBox(lines, *f.clickTarget, {0, 1, 1, 0.7f});
         if (f.assistedBlock) addBlockBox(lines,*f.assistedBlock,{1,0.9f,0.1f,0.9f},0.008);

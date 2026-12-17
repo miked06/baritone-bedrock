@@ -20,11 +20,13 @@ public:
         }
         std::vector<std::string> warnings;
     };
-    void start(SchematicPtr schematic, BlockPos origin, uint64_t revision);
+    void start(SchematicPtr schematic, BlockPos origin, uint64_t revision, bool full = false);
     bool step(const WorldSnapshot& world, std::size_t budget = 2048);
-    void clear() { source_.reset(); result_ = {}; assemblies_.clear(); cursor_ = volume_ = 0; }
+    void clear() { source_.reset(); result_ = {}; assemblies_.clear(); cursor_ = volume_ = 0; full_ = false; }
     bool active() const { return source_ && cursor_ < volume_; }
     bool ready() const { return source_ && cursor_ == volume_; }
+    // Full mode counts the whole placement's materials whether built or loaded.
+    bool full() const { return full_; }
     uint64_t revision() const { return revision_; }
     std::size_t scanned() const { return cursor_; }
     std::size_t volume() const { return volume_; }
@@ -33,6 +35,7 @@ private:
     void need(const DesiredBlock& desired, BlockPos local);
     std::unordered_set<BlockPos> assemblies_;
     SchematicPtr source_;
+    bool full_ = false;
     BlockPos origin_{};
     uint64_t revision_ = 0;
     std::size_t cursor_ = 0, volume_ = 0;

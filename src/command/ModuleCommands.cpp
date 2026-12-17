@@ -25,6 +25,117 @@
 
 namespace command {
 void registerModuleCommands(CommandManager& manager, Bot& bot) {
+    manager.add({{"autodiag"}, "autodiag", "Show what the manual auto tool, auto eat and the water clutch currently see", [&bot](const Args& args) {
+        if (!args.empty()) throw CommandError("Usage: #autodiag");
+        const std::string text = bot.autoDiagText();
+        std::size_t start = 0;
+        while (start < text.size()) {
+            const std::size_t end = text.find('\n', start);
+            chat::info(text.substr(start, end == std::string::npos ? std::string::npos : end - start));
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+    }});
+    manager.add({{"highlight"}, "highlight <block...> | clear | list", "Outline the chosen block types through walls within highlightBlocksRadius, ores in their drop color", [&bot](const Args& args) {
+        auto& settings = baritone::Settings::get();
+        if (args.empty() || (args.size() == 1 && args[0] == "list")) {
+            if (settings.highlightBlocks.empty()) chat::info("Highlight: nothing highlighted. Use #highlight <block...>");
+            else chat::info("Highlighting: " + [&] { std::string out; for (const auto& n : settings.highlightBlocks) { if (!out.empty()) out += ", "; out += n; } return out; }());
+            return;
+        }
+        if (args.size() == 1 && args[0] == "clear") {
+            settings.highlightBlocks.clear();
+            bot.saveSettings();
+            chat::info("Highlight cleared");
+            return;
+        }
+        int added = 0;
+        for (const auto& raw : args) {
+            const std::string name = baritone::BlockFilter::normalize(raw);
+            if (std::ranges::find(settings.highlightBlocks, name) == settings.highlightBlocks.end()) {
+                settings.highlightBlocks.push_back(name);
+                ++added;
+            }
+        }
+        bot.saveSettings();
+        chat::info(std::format("Highlight: {} type(s) added, {} total", added, settings.highlightBlocks.size()));
+    }});
+    manager.add({{"gather"}, "gather [full|remaining] [chest...]; list; status; stop; exclude <item>; include <item>; craft <table> [furnace]", "Mine (and optionally craft) every material of the loaded schematic, depositing at registered chests", [&bot](const Args& args) {
+        auto& gather = bot.gatherProcess();
+        auto& settings = baritone::Settings::get();
+        const auto printMaterials = [&] {
+            const auto& materials = gather.materials();
+            if (!materials.empty()) {
+                std::size_t shown = 0;
+                for (const auto& m : materials) {
+                    if (++shown > 60) { chat::info("... (more materials; use #gather status in the panel for the full list)"); break; }
+                    const int have = std::min(m.needed, m.deposited + m.carried);
+                    chat::info(std::format("{}: collected {}/{} ({}{})", m.item, have, m.needed, m.state,
+                                            m.mineable ? ", mine " + m.mineBlock : ""));
+                }
+                return;
+            }
+            if (!bot.schematics().loaded()) throw CommandError("No gather running and no schematic loaded. Use #schematic load <file> first");
+            const auto counts = bot.schematics().materials();
+            std::size_t shown = 0;
+            for (const auto& [item, needed] : counts.blocks) {
+                if (++shown > 60) { chat::info("... (more materials)"); break; }
+                const auto blocks = baritone::GatherProcess::mineBlocksFor(item);
+                const std::string state = !blocks.empty() ? "mine " + blocks.front()
+                                          : baritone::GatherProcess::isCraftable(item, bot.recipeBook()) ? "Needs crafting" : "Can't craft";
+                chat::info(std::format("{}: need {} ({} {})", item, needed, state,
+                                        settings.gatherCraftTable.empty() ? "" : ""));
+            }
+        };
+        if (!args.empty() && args[0] == "list" && args.size() == 1) { printMaterials(); return; }
+        if (!args.empty() && args[0] == "status" && args.size() == 1) {
+            chat::info(gather.active() ? gather.statusText() : gather.finished() ? "Gather finished" : "Gather idle");
+            if (!gather.failure().empty()) chat::error(gather.failure());
+            if (!gather.materials().empty()) printMaterials();
+            return;
+        }
+        if (!args.empty() && args[0] == "stop" && args.size() == 1) {
+            gather.stop();
+            chat::info("Gather stopped");
+            return;
+        }
+        if (!args.empty() && (args[0] == "exclude" || args[0] == "include") && args.size() == 2) {
+            const std::string name = baritone::BlockFilter::normalize(args[1]);
+            auto& excluded = settings.gatherExclude;
+            const auto at = std::ranges::find(excluded, name);
+            if (args[0] == "exclude") {
+                if (at == excluded.end()) excluded.push_back(name);
+                chat::info("Excluded from #gather: " + name);
+            } else {
+                if (at != excluded.end()) excluded.erase(at);
+                chat::info("Included in #gather: " + name);
+            }
+            bot.saveSettings();
+            return;
+        }
+        if (!args.empty() && args[0] == "craft") {
+            if (args.size() < 2 || args.size() > 3) throw CommandError("Usage: #gather craft <table> [furnace]");
+            for (std::size_t i = 1; i < args.size(); ++i)
+                if (!bot.baritone().storage().locations().contains(args[i]))
+                    throw CommandError("Unknown registered station: " + args[i] + " (register it with #storage add)");
+            settings.gatherCraftTable = args[1];
+            settings.gatherCraftFurnace = args.size() == 3 ? args[2] : "";
+            bot.saveSettings();
+            chat::info(std::format("Gather crafting: table {}, furnace {}", args[1],
+                                    args.size() == 3 ? args[2] : std::string("(none)")));
+            return;
+        }
+        bool remaining = false;
+        bool hasMode = !args.empty() && (args[0] == "full" || args[0] == "remaining");
+        if (hasMode) remaining = args[0] == "remaining";
+        std::vector<std::string> chests(args.begin() + (hasMode ? 1 : 0), args.end());
+        bot.cancelAll();
+        try {
+            bot.startGather(remaining, std::move(chests));
+        } catch (const std::exception& error) {
+            throw CommandError(error.what());
+        }
+    }});
     manager.add({{"harvest"}, "harvest sugar_cane|bamboo|cactus|pumpkin|melon additional [radius]", "Harvest one crop to an observed inventory target while preserving base stems", [&bot](const Args& args) {
         if(args.size()<2 || args.size()>3 || !bot.player().valid())throw CommandError("Usage: #harvest sugar_cane|bamboo|cactus|pumpkin|melon additional [radius 1..64]");
         (void)baritone::FarmProcess::cropDrop(args[0]);const int count=parseInt(args[1],"additional quantity"),radius=args.size()==3?parseInt(args[2],"radius"):16;

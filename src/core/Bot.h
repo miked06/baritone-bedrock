@@ -12,6 +12,7 @@
 #include "baritone/cache/Waypoints.h"
 #include "baritone/pathing/calc/PathPreview.h"
 #include "baritone/selection/ClickSelection.h"
+#include "baritone/process/GatherProcess.h"
 #include "baritone/schematic/SchematicWorkspace.h"
 #include "baritone/schematic/SchematicCatalog.h"
 #include "baritone/schematic/QuarryPlan.h"
@@ -28,6 +29,8 @@
 #include "core/InputOverride.h"
 #include "core/LookBehavior.h"
 #include "platform/GamePlayerContext.h"
+#include "platform/LookingAtHud.h"
+#include "platform/PathRenderer.h"
 #include "sdk/Math.h"
 
 namespace sdk {
@@ -75,7 +78,7 @@ public:
     void runDiagnosticAsync(std::function<void()> task);
     void startPathPreview(baritone::BlockPos start, baritone::GoalPtr goal);
     void clearPathPreview();
-    void startSchematicSurvey(bool materials);
+    void startSchematicSurvey(bool materials, bool full = false);
     const baritone::SchematicSurvey& schematicSurvey() const { return survey_; }
     void setBuildAssistance(bool enabled) { assistEnabled_=enabled; assistHint_.reset(); }
     bool buildAssistanceEnabled() const { return assistEnabled_; }
@@ -96,6 +99,15 @@ public:
     void resumeTasks();
     void prepareTasks();
     baritone::RecipeBook& recipeBook() { return recipeBook_; }
+
+    // #gather: starts collecting schematic materials (full list, or the survey's
+    // remaining list when remaining=true, which starts once the survey finishes).
+    void startGather(bool remaining, std::vector<std::string> chests);
+    baritone::GatherProcess& gatherProcess() { return *gather_; }
+    bool gatherActive() const { return gather_ && gather_->active(); }
+    // What #autodiag prints about the manual automation features.
+    std::string autoDiagText();
+    std::string gatherListStatus();
 
     // #sel pos1 waiting for its pos2 (the selections themselves are in baritone().selections()).
     std::optional<baritone::BlockPos>& selectionPos1() { return selectionPos1_; }
@@ -173,6 +185,39 @@ private:
     std::string quarryStorage_;
     void tickQuarry();
     void tickMiningPlan();
+    // Manual-play automation (autoEat, autoWaterClutch, lookingAtHud, render scans).
+    bool tickAutoEat();          // true when eating consumed this tick
+    void tickWaterClutch();
+    void resetClutch(bool restoreSlot);
+    void tickLookingHud();
+    void refreshRenderScans();
+    void resetAutoFeatures();
+    double clutchFallDistance() const;
+    void tickGather();
+    std::unique_ptr<baritone::GatherProcess> gather_;
+    bool gatherAfterSurvey_ = false;
+    std::vector<std::string> gatherPendingChests_;
+    // autoEat state
+    bool eating_ = false;
+    int eatPrevSlot_ = -1;
+    int eatSlot_ = -1;
+    uint64_t eatStartedTick_ = 0;
+    // water clutch state
+    enum class ClutchPhase { Idle, Falling, Placed };
+    ClutchPhase clutchPhase_ = ClutchPhase::Idle;
+    double clutchPeakY_ = 0;
+    int clutchPrevSlot_ = -1;
+    int clutchBucketSlot_ = -1;
+    uint64_t clutchLandTick_ = 0;
+    bool clutchLookDown_ = false;
+    // lookingAtHud overlay
+    platform::LookingAtHud lookingHud_;
+    // cached render scans (dangerous / highlighted / targeted blocks)
+    std::vector<platform::PathRenderer::Frame::ColoredBox> dangerousBoxes_, highlightBoxes_;
+    std::vector<baritone::BlockPos> targetedBoxes_;
+    uint64_t lastScanTick_ = 0;
+    uint64_t gatherListRevision_ = UINT64_MAX;
+    std::vector<std::pair<std::string, int>> gatherListCache_;
     void tickHistory();
     void tickConstructionJournal();
     void pollPathPreview();

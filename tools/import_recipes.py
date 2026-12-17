@@ -1,14 +1,25 @@
-"""Import local Bedrock shaped/shapeless recipes into a Baritone planning catalog.
+"""Import local Bedrock recipes into a Baritone planning catalog.
 
-Reads a matching game/behavior-pack recipes directory, never downloads or changes
-Minecraft files. Unsupported metadata, unlock conditions, container returns and
-unresolved tags are reported instead of guessed. Native crafting remains authoritative.
+Reads a matching game/behavior-pack recipes source, never downloads or changes
+Minecraft files. Supported inputs, in detection order:
+
+- a ``recipes.brarchive`` file (the packed format used by current game builds),
+- a behavior pack folder containing ``__brarchive/recipes.brarchive``,
+- a ``data/behavior_packs`` folder: every ``vanilla_<version>`` layer is applied
+  in ascending version order over the base ``vanilla`` pack,
+- a plain recipes directory of loose ``*.json`` files.
+
+Legacy item ids with variant numbers (``"planks"`` with ``data`` 4) are mapped
+to today's names, and the cosmetic ``group`` field is accepted. Unsupported
+metadata, unlock conditions, container returns and unresolved tags are reported
+instead of guessed. Native crafting remains authoritative.
 """
 import argparse
 from collections import Counter
 import json
 from pathlib import Path
 import re
+import struct
 
 MAX_OUTPUTS = 2048
 ID = re.compile(r"[a-z0-9_]+:[a-z0-9_]+(?:[./-][a-z0-9_]+)*\Z")
@@ -16,6 +27,28 @@ WOODS = ("oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "
 DEFAULT_TAGS = {
     "minecraft:planks": [f"minecraft:{wood}_planks" for wood in WOODS],
     "minecraft:stone_crafting_materials": ["minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:blackstone"],
+}
+
+# Legacy (pre-flattening) block ids whose "data" value picked a wood type.
+LEGACY_VARIANTS = {
+    "planks": ["oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks"],
+    "log": ["oak_log", "spruce_log", "birch_log", "jungle_log"],
+    "log2": ["acacia_log", "dark_oak_log"],
+    "wood": ["oak_wood", "spruce_wood", "birch_wood", "jungle_wood"],
+    "wood2": ["acacia_wood", "dark_oak_wood"],
+    "stripped_log": ["stripped_oak_log", "stripped_spruce_log", "stripped_birch_log", "stripped_jungle_log"],
+    "stripped_log2": ["stripped_acacia_log", "stripped_dark_oak_log"],
+    "stripped_wood": ["stripped_oak_wood", "stripped_spruce_wood", "stripped_birch_wood", "stripped_jungle_wood"],
+    "stripped_wood2": ["stripped_acacia_wood", "stripped_dark_oak_wood"],
+    "boat": ["oak_boat", "spruce_boat", "birch_boat", "jungle_boat", "acacia_boat", "dark_oak_boat"],
+}
+# Bare legacy ids (no data) meant "any of the family", like today's tags.
+LEGACY_FAMILIES = {
+    "planks": tuple(f"minecraft:{wood}_planks" for wood in WOODS),
+    "log": tuple(f"minecraft:{name}" for name in LEGACY_VARIANTS["log"] + LEGACY_VARIANTS["log2"]),
+    "wood": tuple(f"minecraft:{name}" for name in LEGACY_VARIANTS["wood"] + LEGACY_VARIANTS["wood2"]),
+    "stripped_log": tuple(f"minecraft:{name}" for name in LEGACY_VARIANTS["stripped_log"] + LEGACY_VARIANTS["stripped_log2"]),
+    "stripped_wood": tuple(f"minecraft:{name}" for name in LEGACY_VARIANTS["stripped_wood"] + LEGACY_VARIANTS["stripped_wood2"]),
 }
 
 
@@ -26,6 +59,32 @@ def identifier(value):
     if len(value) > 128 or not ID.fullmatch(value) or "/" in value or "." in value or "-" in value:
         raise ValueError("Unsupported identifier")
     return value
+
+
+def legacy_short(item):
+    return item[len("minecraft:"):] if item.startswith("minecraft:") else item
+
+
+def resolve_legacy(item, data):
+    """Modern item name(s) for a legacy id, with or without a variant number."""
+    short = legacy_short(item)
+    if data is not None:
+        variants = LEGACY_VARIANTS.get(short)
+        if variants is None or not 0 <= data < len(variants):
+            raise ValueError(f"Unsupported legacy variant: {item} data {data}")
+        return (f"minecraft:{variants[data]}",)
+    if short in LEGACY_FAMILIES:
+        return LEGACY_FAMILIES[short]
+    return (identifier(item),)
+
+
+def variant_number(spec):
+    data = spec.get("data")
+    if data is None:
+        return None
+    if type(data) is not int or not 0 <= data <= 15:
+        raise ValueError("Variant data must be an integer 0..15")
+    return data
 
 
 def jsonc(text):
@@ -41,11 +100,13 @@ def quantity(value):
 
 
 def ingredient(spec, tags):
-    if not isinstance(spec, dict) or set(spec) - {"item", "tag", "count"} or ("item" in spec) == ("tag" in spec):
+    if not isinstance(spec, dict) or set(spec) - {"item", "tag", "count", "data"} or ("item" in spec) == ("tag" in spec):
         raise ValueError("Unsupported ingredient metadata or descriptor")
     count = quantity(spec.get("count", 1))
     if "item" in spec:
-        return count, (identifier(spec["item"]),)
+        return count, resolve_legacy(identifier(spec["item"]), variant_number(spec))
+    if "data" in spec:
+        raise ValueError("Variant data is not supported on tag ingredients")
     tag = identifier(spec["tag"])
     choices = tags.get(tag)
     if not isinstance(choices, list) or not 1 <= len(choices) <= 16:
@@ -65,14 +126,18 @@ def parse_recipe(document, tags):
     if not isinstance(recipe, dict) or recipe.get("tags") != ["crafting_table"]:
         raise ValueError("Recipe requires an unsupported workstation or workstation combination")
     # Recipes consuming tools/containers must not silently discard return items.
-    if set(recipe) - {"description", "tags", "pattern", "key", "ingredients", "result", "priority", "assume_symmetry", "unlock"}:
+    # "group" is cosmetic (creative-inventory grouping) and carries no gameplay data.
+    if set(recipe) - {"description", "tags", "pattern", "key", "ingredients", "result", "priority", "assume_symmetry", "unlock", "group"}:
         raise ValueError("Unsupported recipe fields")
     result = recipe.get("result")
     if isinstance(result, list) and len(result) == 1:
         result = result[0]
-    if not isinstance(result, dict) or set(result) - {"item", "count"}:
+    if not isinstance(result, dict) or set(result) - {"item", "count", "data"}:
         raise ValueError("Unsupported output metadata or multiple results")
-    output = identifier(result.get("item"))
+    resolved = resolve_legacy(identifier(result.get("item")), variant_number(result))
+    if len(resolved) != 1:
+        raise ValueError("Ambiguous legacy output without a variant number")
+    output = resolved[0]
     output_count = quantity(result.get("count", 1))
     groups = Counter()
     if kind.endswith("recipe_shaped"):
@@ -105,31 +170,93 @@ def parse_recipe(document, tags):
     return output, output_count, sorted((count, choices) for choices, count in groups.items()), priority, "unlock" in recipe
 
 
-def import_directory(directory, tags=None):
+def read_brarchive(path):
+    """Read a packed Bedrock archive: {entry name: raw bytes}.
+
+    Layout: 16-byte header (entry count u32 at +8, version u32 at +12), then
+    256-byte directory records (name length byte, name, offset/size u32 pair in
+    the last 8 bytes), then the concatenated entry payloads the offsets are
+    relative to. Payloads are stored uncompressed.
+    """
+    data = Path(path).read_bytes()
+    if len(data) < 16:
+        raise ValueError("Brarchive is too small")
+    count, version = struct.unpack_from("<II", data, 8)
+    if version != 1 or count > 100000 or 16 + count * 256 > len(data):
+        raise ValueError("Unsupported or corrupt brarchive directory")
+    base = 16 + count * 256
+    entries = {}
+    for index in range(count):
+        record = 16 + index * 256
+        name_length = data[record]
+        if not 1 <= name_length <= 200:
+            raise ValueError("Corrupt brarchive entry name")
+        name = data[record + 1:record + 1 + name_length].decode("ascii")
+        offset, size = struct.unpack_from("<II", data, record + 248)
+        if base + offset + size > len(data):
+            raise ValueError("Brarchive entry extends past the archive")
+        entries[name] = data[base + offset:base + offset + size]
+    return entries
+
+
+def _pack_documents(pack):
+    """{entry name: (text, origin)} for one behavior pack, packed or loose."""
+    documents = {}
+    archive = pack / "__brarchive" / "recipes.brarchive"
+    if archive.is_file():
+        for name, payload in read_brarchive(archive).items():
+            documents[name] = (payload.decode("utf-8-sig"), f"{pack.name}/__brarchive/recipes.brarchive:{name}")
+    recipes = pack / "recipes"
+    if recipes.is_dir():
+        for file in sorted(recipes.rglob("*.json")):
+            if file.stat().st_size > 256 * 1024:
+                continue
+            documents[f"recipes/{file.relative_to(recipes).as_posix()}"] = (
+                file.read_text(encoding="utf-8-sig"), f"{pack.name}/recipes/{file.relative_to(recipes).as_posix()}")
+    return documents
+
+
+def pack_layers(root):
+    """Behavior packs under root in application order (base, then versioned)."""
+    root = Path(root)
+    if (root / "__brarchive" / "recipes.brarchive").is_file() or (root / "recipes").is_dir():
+        return [root]
+    subdirs = [entry for entry in root.iterdir() if entry.is_dir()]
+    vanilla = [entry for entry in subdirs if entry.name == "vanilla"]
+
+    def version_of(entry):
+        match = re.fullmatch(r"vanilla_(\d+(?:\.\d+)*)", entry.name)
+        return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+    versioned = sorted((entry for entry in subdirs if version_of(entry) is not None), key=version_of)
+    packs = vanilla + versioned
+    if not packs:
+        packs = sorted(subdirs)
+    return [pack for pack in packs
+            if (pack / "__brarchive" / "recipes.brarchive").is_file() or (pack / "recipes").is_dir()]
+
+
+def import_documents(documents, tags=None, source=""):
+    """documents: iterable of (origin label, JSON text). One recipe per output."""
     mapping = dict(DEFAULT_TAGS)
     if tags:
         for tag, choices in tags.items():
             mapping[identifier(tag)] = choices
     selected, origins = {}, {}
-    report = {"imported_outputs": 0, "skipped": [], "alternative_recipes": [], "unlock_recipes": [], "source": str(directory.resolve())}
-    files = sorted(directory.rglob("*.json"))
-    if len(files) > 10000:
-        raise ValueError("Recipe directory exceeds 10000 files")
-    for file in files:
+    report = {"imported_outputs": 0, "skipped": [], "alternative_recipes": [], "unlock_recipes": [], "source": source}
+    for origin, text in documents:
         try:
-            if file.is_symlink() or file.stat().st_size > 256 * 1024:
-                raise ValueError("Recipe file is linked or exceeds 256 KiB")
-            output, count, groups, priority, unlock = parse_recipe(jsonc(file.read_text(encoding="utf-8-sig")), mapping)
-            candidate = (priority, sum(g[0] for g in groups), str(file.relative_to(directory)), count, groups)
+            output, count, groups, priority, unlock = parse_recipe(jsonc(text), mapping)
+            candidate = (priority, sum(g[0] for g in groups), origin, count, groups)
             if output in selected:
-                report["alternative_recipes"].append({"output": output, "file": str(file.relative_to(directory)), "policy": "one deterministic recipe per output: priority, ingredient count, path"})
+                report["alternative_recipes"].append({"output": output, "file": origin, "policy": "one deterministic recipe per output: priority, ingredient count, path"})
             if output not in selected or candidate[:3] < selected[output][:3]:
                 selected[output] = candidate
-                origins[output] = str(file.relative_to(directory))
+                origins[output] = origin
             if unlock:
-                report["unlock_recipes"].append(str(file.relative_to(directory)))
+                report["unlock_recipes"].append(origin)
         except (OSError, ValueError, TypeError, KeyError) as error:
-            report["skipped"].append({"file": str(file.relative_to(directory)), "reason": str(error)})
+            report["skipped"].append({"file": origin, "reason": str(error)})
     if not selected or len(selected) > MAX_OUTPUTS:
         raise ValueError(f"Expected 1..{MAX_OUTPUTS} supported output recipes")
     lines = ["BARITONE_RECIPES 1"]
@@ -145,14 +272,54 @@ def import_directory(directory, tags=None):
     return "\n".join(lines) + "\n", report
 
 
+def import_directory(directory, tags=None):
+    directory = Path(directory)
+    files = sorted(directory.rglob("*.json"))
+    if len(files) > 10000:
+        raise ValueError("Recipe directory exceeds 10000 files")
+    documents = []
+    for file in files:
+        origin = str(file.relative_to(directory))
+        try:
+            if file.is_symlink() or file.stat().st_size > 256 * 1024:
+                raise ValueError("Recipe file is linked or exceeds 256 KiB")
+            documents.append((origin, file.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError) as error:
+            documents.append((origin, f'{{"error": {json.dumps(str(error))}}}'))
+    return import_documents(documents, tags, str(directory.resolve()))
+
+
+def import_packed(root, tags=None):
+    """Import a .brarchive file, one behavior pack, or a whole behavior_packs folder."""
+    root = Path(root)
+    if root.is_file():
+        if root.suffix != ".brarchive":
+            raise ValueError("Packed input must be a .brarchive file or a folder")
+        documents = [(f"{root.name}:{name}", payload.decode("utf-8-sig"))
+                     for name, payload in sorted(read_brarchive(root).items())]
+        layers = [root.name]
+    else:
+        merged = {}
+        layers = []
+        for pack in pack_layers(root):
+            layers.append(pack.name)
+            merged.update(_pack_documents(pack))  # later layers replace whole files
+        documents = [(origin, text) for text, origin in merged.values()]
+    catalog, report = import_documents(documents, tags, str(root.resolve()))
+    report["packed"] = True
+    report["layers"] = layers
+    return catalog, report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("directory", type=Path, help="A .brarchive file, a behavior pack, a behavior_packs folder, or a loose recipes directory")
     parser.add_argument("output", type=Path)
     parser.add_argument("--tags", type=Path, help="Explicit JSON mapping from ingredient tags to exact item IDs")
     args = parser.parse_args()
-    if not args.directory.is_dir():
-        parser.error("Choose a local recipes directory matching your game/behavior pack")
+    packed = args.directory.is_file() or bool(pack_layers(args.directory)) if args.directory.is_dir() else args.directory.is_file()
+    if not args.directory.exists():
+        parser.error("Choose a local recipes.brarchive, behavior pack(s), or recipes directory matching your game")
     report_path = args.output.with_suffix(args.output.suffix + ".report.json")
     if args.output.exists() or report_path.exists():
         parser.error("Choose new output/report paths; existing files are preserved")
@@ -160,7 +327,10 @@ def main():
         tags = json.loads(args.tags.read_text(encoding="utf-8-sig")) if args.tags else None
         if tags is not None and not isinstance(tags, dict):
             raise ValueError("Tags file must be an object")
-        catalog, report = import_directory(args.directory, tags)
+        if packed:
+            catalog, report = import_packed(args.directory, tags)
+        else:
+            catalog, report = import_directory(args.directory, tags)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8", newline="\n") as file:
             file.write(catalog)

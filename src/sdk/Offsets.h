@@ -94,12 +94,15 @@ inline constexpr std::ptrdiff_t Dimension_blockSource = 0xF0;  // BlockSource* m
 
 inline constexpr std::ptrdiff_t Level_levelData = 0x90;      // std::shared_ptr<LevelData>
 inline constexpr std::ptrdiff_t LevelData_levelName = 0x2B0;  // std::string
-inline constexpr std::ptrdiff_t Level_levelId = 0x260;  // std::string, verified on 26.63
+// 26.70: +0x260. 26.71: +0x258. Resolved at runtime by matching save folders.
+inline constexpr std::ptrdiff_t Level_levelId = 0x260;  // fallback
 
 // std::vector<Actor*> Level::getRuntimeActorList() const (returned by hidden pointer)
 inline constexpr std::size_t Level_vt_getRuntimeActorList = 0x145;
-// HitResult* (what the crosshair points at), returned by Level vtable 0x14F getHitResult
-inline constexpr std::ptrdiff_t Level_hitResult = 0x1F0;
+// HitResult* (what the crosshair points at), returned by Level vtable 0x14F getHitResult.
+// 26.70 stores it at +0x1F0, 26.71 at +0x1E8: decode the member offset from the getter.
+inline constexpr std::size_t Level_vt_getHitResult = 0x14F;
+inline constexpr std::ptrdiff_t Level_hitResult = 0x1F0;  // fallback
 
 inline constexpr std::ptrdiff_t ItemActor_stack = 0x3D8;  // ItemStack of a dropped item entity
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(BaritoneBedrock VERSION 1.11.1 LANGUAGES C CXX)
+project(BaritoneBedrock VERSION 1.13.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Minecraft Bedrock is x64 only: configure with -A x64")
@@ -50,10 +50,11 @@ set_target_properties(BaritoneBedrock PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 target_link_options(BaritoneBedrock PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 
-add_executable(BaritoneControlPanel WIN32 apps/ControlPanel.cpp)
+add_executable(BaritoneControlPanel WIN32 apps/ControlPanel.cpp apps/ControlPanel.rc)
 target_compile_options(BaritoneControlPanel PRIVATE /W4 /permissive- /utf-8)
-target_compile_definitions(BaritoneControlPanel PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(BaritoneControlPanel PRIVATE comctl32 comdlg32 dwmapi uxtheme baritone_core)
+target_compile_definitions(BaritoneControlPanel PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+    BARITONE_BEDROCK_VERSION="${PROJECT_VERSION}")
+target_link_libraries(BaritoneControlPanel PRIVATE comctl32 comdlg32 dwmapi uxtheme winhttp shell32 baritone_core)
 set_target_properties(BaritoneControlPanel PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # ---------------------------------------------------------------------------
@@ -72,6 +73,7 @@ if(BARITONE_BUILD_TESTS)
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_Interpreter_FOUND)
             add_test(NAME recipe_importer COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_import_recipes.py")
+            add_test(NAME command_list COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_command_list.py" --check)
         endif()
     endif()
 endif()

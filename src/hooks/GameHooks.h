@@ -1,5 +1,8 @@
 #pragma once
+#include <cstdint>
 #include <optional>
+
+#include "baritone/utils/BlockPos.h"
 
 // Detours on the game functions that drive the bot: level tick, input tick, chat send, mouse.
 namespace gamehooks {
@@ -16,5 +19,20 @@ void autoUseWhileTargeting(int ms);
 struct SelectionClick { int button; bool pressed; };
 void captureSelectionClicks(bool enabled);
 std::optional<SelectionClick> pollSelectionClick();
+
+// Restores the GameMode vtable entries replaced for manualAutoTool. Called from
+// Bot::stop, before the DLL unmaps, so the game never calls into freed code.
+void uninstallGameModeHooks();
+
+// What manualAutoTool is currently doing (for #autodiag).
+struct ManualToolInfo {
+    bool enabled = false;    // setting on
+    bool active = false;     // it switched (or is holding) a tool slot right now
+    int originalSlot = -1;   // slot held before it first switched
+    int toolSlot = -1;       // slot it switched to
+    bool userOverride = false;
+    std::optional<baritone::BlockPos> pos;
+};
+ManualToolInfo manualToolInfo();
 
 }  // namespace gamehooks

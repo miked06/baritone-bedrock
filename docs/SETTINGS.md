@@ -18,7 +18,7 @@ Usage in the chat:
 
 Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft:cactus`), colors as `r,g,b`. Changed settings are saved to `%LOCALAPPDATA%\BaritoneBedrock\settings.txt` and loaded again on the next injection.
 
-251 settings.
+279 settings.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -273,3 +273,31 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `elytraUseCache` | boolean | `true` | Elytra: use the chunk cache for the flight path |
 | `elytraAllowAboveBuildLimit` | boolean | `true` | Elytra: fly above the build limit on long trips |
 | `elytraLongDistanceThreshold` | integer | `500` | Elytra: trips longer than this may fly above the build limit |
+| `renderTargetedBlocks` | boolean | `true` | Outline the blocks the active process is going for |
+| `colorTargetedBlocks` | color (r,g,b) | `255,128,0` | Color of the targeted blocks |
+| `targetedBlocksRenderLimit` | integer | `64` | Maximum number of targeted blocks drawn |
+| `renderTargetedBlocksIgnoreDepth` | boolean | `true` | Render the targeted blocks through walls |
+| `manualAutoTool` | boolean | `true` | Switch to the best hotbar tool when you start breaking a block by hand |
+| `manualAutoToolSwitchBack` | boolean | `true` | Return to the previous slot after manual mining stops |
+| `autoEat` | boolean | `true` | Eat the most filling safe hotbar food when hungry |
+| `autoEatBelow` | integer | `12` | Food level below which autoEat eats |
+| `autoWaterClutch` | boolean | `true` | Place a water bucket just before landing and pick it up |
+| `waterClutchMinFall` | integer | `5` | Minimum fall in blocks for the water bucket clutch |
+| `waterClutchPickupDelayTicks` | decimal | `0.25` | Seconds to wait after landing before picking the water back up |
+| `waterClutchPickup` | boolean | `true` | Pick the water bucket back up after landing in it |
+| `renderDangerousBlocks` | boolean | `true` | Outline dangerous blocks nearby through walls |
+| `dangerousBlocksRadius` | integer | `16` | Radius of rendered dangerous blocks |
+| `highlightBlocks` | block list | *(empty)* | Block types outlined through walls by #highlight |
+| `highlightBlocksRadius` | integer | `48` | Radius of the #highlight outlines |
+| `lookingAtHud` | boolean | `true` | Show the name of the block under the crosshair above the coordinates |
+| `lookingAtHudX` | integer | `0` | Horizontal offset of the crosshair block name HUD |
+| `lookingAtHudY` | integer | `0` | Vertical offset of the crosshair block name HUD |
+| `lookingAtHudScale` | decimal | `1.0` | Scale of the crosshair block name HUD |
+| `gatherDepositAtFreeSlots` | integer | `1` | Deposit gathered materials when this many hotbar/main slots are free |
+| `gatherKeepThrowaway` | integer | `64` | Keep this many throwaway blocks before depositing them |
+| `gatherMaterialTimeoutMinutes` | integer | `15` | Skip a gather material after this many minutes with nothing collected |
+| `gatherDepositOther` | boolean | `false` | Also deposit other mined blocks when the inventory would stay full |
+| `gatherExclude` | block list | *(empty)* | Materials excluded from #gather |
+| `gatherCraftTable` | text | *(empty)* | Registered crafting table station used by #gather craft |
+| `gatherCraftFurnace` | text | *(empty)* | Registered furnace station used by #gather craft |
+| `gatherCraftBatch` | integer | `8` | Batch size for crafting gather materials with #produce |

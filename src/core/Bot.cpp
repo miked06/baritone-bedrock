@@ -38,6 +38,7 @@ bool Bot::start() {
         if (error) chat::error(msg);
         else chat::info(msg);
     });
+    gather_ = std::make_unique<baritone::GatherProcess>(*baritone_);
     baritone::Baritone::setNotifier([](const std::string& msg, bool error) { notify::show("Baritone", msg, error); });
     baritone::debugSink() = [](const std::string& line) { logger::debug("{}", line); };
     player_.setToolPolicy([this](const baritone::HotbarStack& stack) { return !baritone_ || baritone_->maintenance().permits(stack); });
@@ -63,6 +64,9 @@ bool Bot::start() {
 }
 
 void Bot::stop() {
+    gamehooks::uninstallGameModeHooks();
+    lookingHud_.shutdown();
+    if (gather_) gather_->stop();
     {
         std::lock_guard lock(diagnosticMutex_);
         diagnosticsStopped_ = true;
@@ -108,6 +112,8 @@ void Bot::cancelAll() {
     jumpTicks_ = 0;
     testAction_.reset();
     manualLook_.reset();
+    if (gather_) gather_->stop();
+    resetAutoFeatures();
     if (baritone_) baritone_->cancelEverything();
     releaseControl();
 }
@@ -255,12 +261,13 @@ void Bot::runDiagnosticAsync(std::function<void()> task) {
     });
 }
 
-void Bot::startSchematicSurvey(bool materials) {
+void Bot::startSchematicSurvey(bool materials, bool full) {
     if (schematicLoading()) throw std::invalid_argument("Wait for the schematic to finish loading");
     if (!player_.valid() || !schematics_.loaded()) throw std::invalid_argument("Enter a world and load a schematic first");
-    survey_.start(schematics_.schematic(), schematics_.origin(), schematics_.revision());
+    survey_.start(schematics_.schematic(), schematics_.origin(), schematics_.revision(), full);
     surveyMaterials_ = materials; surveyReport_ = true;
-    chat::info("Comparing the placement with loaded blocks in the background across ticks");
+    chat::info(full ? "Counting the whole placement (built or not, loaded or not) in the background across ticks"
+                    : "Comparing the placement with loaded blocks in the background across ticks");
 }
 
 std::filesystem::path Bot::worldDataPath(const std::string& category, bool perDimension) const {
@@ -361,6 +368,7 @@ void Bot::onFrame() {
     pollPathPreview();
     if (player) {
         player_.pumpInventoryUi();
+        tickLookingHud();
         updateClickSelection();
         chat::flush();
         updateFocusOverride(input_.controlling());
@@ -469,7 +477,7 @@ void Bot::onTick(void* level) {
 
     if (surveyReport_) {
         if (!schematics_.loaded() || survey_.revision() != schematics_.revision()) {
-            survey_.clear(); surveyReport_ = false;
+            survey_.clear(); surveyReport_ = false; gatherAfterSurvey_ = false;
             chat::info("Schematic comparison cancelled because the placement changed");
         } else if (survey_.step(*tracker.snapshot())) {
             surveyReport_ = false;
@@ -481,10 +489,26 @@ void Bot::onTick(void* level) {
                 for (const auto& row : plan)
                     chat::info(std::format("{}: need {}, inventory allocated {}, missing {}", row.item, row.required, row.available, row.missing));
                 for (const auto& warning : result.warnings) chat::error("Material note: " + warning);
-                if (result.unknown) chat::error("Unloaded positions are excluded from material requirements; load those chunks and verify again");
+                if (result.unknown && !survey_.full())
+                    chat::error("Unloaded positions are excluded from material requirements; load those chunks and verify again (or use #schematic survey full)");
+            }
+            if (gatherAfterSurvey_) {
+                gatherAfterSurvey_ = false;
+                std::map<std::string, int> materials;
+                for (const auto& [item, count] : result.items)
+                    materials[item] = static_cast<int>(std::min<uint64_t>(count, 1000000));
+                try {
+                    gather_->start(std::move(materials), std::move(gatherPendingChests_), recipeBook_);
+                } catch (const std::exception& error) {
+                    chat::error(std::string("Gather could not start: ") + error.what());
+                }
+                gatherPendingChests_.clear();
             }
         }
     }
+
+    if (tickAutoEat()) return;  // eating interrupts other processes for this tick
+    tickWaterClutch();
 
     if (jumpTicks_ > 0) {
         --jumpTicks_;
@@ -520,6 +544,7 @@ void Bot::onTick(void* level) {
         tickMiningPlan();
         perf::Scope coreTiming(perf::Metric::CoreTick);
         baritone_->tick(tracker.snapshot());
+        tickGather();
         tickConstructionJournal();
     }
     if(assistEnabled_ && ticks_%10==0) {
@@ -544,6 +569,21 @@ void Bot::onTick(void* level) {
         status += std::format("status_tick={}\nproduction={}\nloadout={}\nloadout_policy={}\n", ticks_,
             baritone_->production().executing() ? "Running" : "Idle", baritone_->loadouts().active(), baritone_->loadouts().healthy() ? "Ready" : "Blocked");
         if (!baritone_->diagnostics().events().empty()) status += "latest=" + baritone_->diagnostics().events().back().message + "\n";
+        {
+            const auto& liveSettings = baritone::Settings::get();
+            status += std::format(
+                "manual_auto_tool={}\nmanual_auto_tool_switch_back={}\nauto_eat={}\nauto_eat_below={}\nfood_level={}\n"
+                "auto_water_clutch={}\nwater_clutch_min_fall={}\nwater_clutch_pickup={}\nwater_clutch_pickup_delay={}\n"
+                "gather_active={}\n",
+                liveSettings.manualAutoTool ? "true" : "false", liveSettings.manualAutoToolSwitchBack ? "true" : "false",
+                liveSettings.autoEat ? "true" : "false", liveSettings.autoEatBelow, player_.foodLevel(),
+                liveSettings.autoWaterClutch ? "true" : "false", liveSettings.waterClutchMinFall,
+                liveSettings.waterClutchPickup ? "true" : "false", liveSettings.waterClutchPickupDelayTicks,
+                gatherActive() ? "true" : "false");
+            if (gather_) status += "gather_status=" + gather_->statusText() + "\n";
+            const std::string gatherMaterials = gatherListStatus();
+            if (!gatherMaterials.empty()) status += "gather_materials=" + gatherMaterials + "\n";
+        }
         devpipe::setStatus(std::move(status));
         if(ticks_%40==0)updateMap();
     }
@@ -551,7 +591,12 @@ void Bot::onTick(void* level) {
     applyOutput(out, !clickSelection_.active() && (out.inputs.any() || out.target.rotation.has_value()));
 
     auto& pathing = baritone_->pathing();
+    refreshRenderScans();
     platform::PathRenderer::Frame frame;
+    frame.targeted = targetedBoxes_;
+    frame.targetedIgnoreDepth = baritone::Settings::get().renderTargetedBlocksIgnoreDepth;
+    frame.dangerous = dangerousBoxes_;
+    frame.highlighted = highlightBoxes_;
     if(assistHint_)frame.assistedBlock=assistHint_->position;
     frame.path = pathing.currentPathPositions();
     frame.pathPreview = pathPreview_;

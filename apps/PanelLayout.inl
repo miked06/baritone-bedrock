@@ -10,13 +10,28 @@ constexpr unsigned schematics = 1 << 1;
 constexpr unsigned workflows = 1 << 2;
 constexpr unsigned settingsPage = 1 << 3;
 constexpr unsigned console = 1 << 4;
-constexpr std::array<const wchar_t*, 5> pageNames{L"Dashboard", L"Build", L"Automation", L"Settings", L"Console"};
+constexpr unsigned commandsPageMask = 1 << 5;
+constexpr unsigned featuresPageMask = 1 << 6;
+constexpr unsigned gatherPageMask = 1 << 7;
+constexpr std::array<const wchar_t*, 8> pageNames{L"Dashboard", L"Build", L"Automation", L"Settings", L"Console", L"Commands", L"Features", L"Gather"};
 
 struct PageControl { HWND control; unsigned pages; };
 std::vector<PageControl> pageControls;
 HWND playerBox = nullptr, breakToggleBtn = nullptr, placeToggleBtn = nullptr;
+HWND cmdSearchBox = nullptr, cmdListBox = nullptr, cmdPageLabel = nullptr;
+HWND featToolBtn = nullptr, featSwitchBackBtn = nullptr, featEatBtn = nullptr, featClutchBtn = nullptr,
+     featPickupBtn = nullptr, autoUpdateBtn = nullptr;
+HWND featEatBelowEdit = nullptr, featClutchMinEdit = nullptr, featPickupDelayEdit = nullptr;
+HWND gatherListView = nullptr, gatherChestsEdit = nullptr, gatherCraftTableEdit = nullptr, gatherCraftFurnaceEdit = nullptr;
+HWND settingsAutoUpdateBtn = nullptr;
+HICON panelLogoIcon = nullptr;
 bool logRefreshPending = true;
 std::string lastLog;
+
+// Defined in PanelUpdates.inl (included after this file).
+void rebuildCommandList();
+void initGatherListView();
+void populateGatherList();
 
 std::string field(std::string_view name) {
     const auto it = latestFields.find(std::string(name));
@@ -43,8 +58,13 @@ void switchPage(int page) {
     const unsigned mask = 1u << (page - NavigationPage);
     for (const auto& child : pageControls)
         ShowWindow(child.control, (child.pages & mask) ? SW_SHOWNA : SW_HIDE);
-    for (int id = NavigationPage; id <= ConsolePage; ++id)
+    for (int id = NavigationPage; id <= GatherPage; ++id)
         InvalidateRect(GetDlgItem(window, id), nullptr, FALSE);
+    if (page == CommandsPage) rebuildCommandList();
+    if (page == GatherPage) {
+        initGatherListView();
+        populateGatherList();
+    }
     logRefreshPending = page == ConsolePage;
     InvalidateRect(window, nullptr, FALSE);
 }
@@ -86,8 +106,17 @@ LRESULT CALLBACK commandKeys(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT
 }
 
 void createControls() {
+    panelLogoIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px(48), px(48), LR_DEFAULTCOLOR));
+    if (panelLogoIcon) {
+        SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(panelLogoIcon));
+        SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(panelLogoIcon));
+    }
     for (std::size_t i = 0; i < pageNames.size(); ++i)
-        button(pageNames[i], 16, 104 + static_cast<int>(i) * 50, 180, NavigationPage + static_cast<int>(i), 42);
+        button(pageNames[i], 16, 104 + static_cast<int>(i) * 46, 180, NavigationPage + static_cast<int>(i), 40);
+    button(L"Inject", 16, 472, 88, InjectDll, 34);
+    button(L"Reload", 108, 472, 88, ReloadDll, 34);
+    button(L"Fullscreen", 16, 512, 88, FullscreenToggle, 34);
+    button(L"Updates", 108, 512, 88, CheckUpdates, 34);
     button(L"Pause", 776, 28, 92, Pause, 36);
     button(L"Resume", 876, 28, 92, Resume, 36);
     button(L"Stop all", 976, 28, 100, Stop, 36);
@@ -164,8 +193,49 @@ void createControls() {
     panelButton(settingsPage, L"Toggle elytra auto-jump", 685, 390, 371, ToggleElytraJump, 36);
     panelButton(settingsPage, L"List settings", 685, 444, 179, SettingsList);
     panelButton(settingsPage, L"Save settings", 873, 444, 183, SettingsSave);
+    settingsAutoUpdateBtn = panelButton(settingsPage, L"Panel auto-update  ON", 685, 492, 371, AutoUpdateToggle, 36);
     panelButton(settingsPage, L"Reset settings", 728, 536, 160, SettingsReset, 36);
     panelButton(settingsPage, L"Unload bot", 898, 536, 158, UnloadBot, 36);
+
+    // Commands page: every registered command, 10 per page, with search.
+    cmdSearchBox = panelEdit(commandsPageMask, L"", 258, 232, 500, L"Search commands by name, usage or description...");
+    SetWindowLongPtrW(cmdSearchBox, GWLP_ID, CmdSearchEdit);
+    cmdPageLabel = control(L"STATIC", L"Page 1 of 1", 0, 770, 238, 286, 24);
+    pageControls.push_back({cmdPageLabel, commandsPageMask});
+    cmdListBox = control(L"LISTBOX", L"", LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP | WS_BORDER, 258, 276, 798, 278, CmdList);
+    SendMessageW(cmdListBox, WM_SETFONT, reinterpret_cast<WPARAM>(monoFont), FALSE);
+    pageControls.push_back({cmdListBox, commandsPageMask});
+    panelButton(commandsPageMask, L"Put in command bar", 258, 566, 190, CmdPut, 36);
+    panelButton(commandsPageMask, L"Run now", 456, 566, 150, CmdRun, 36);
+    panelButton(commandsPageMask, L"Show help", 614, 566, 150, CmdHelpBtn, 36);
+    panelButton(commandsPageMask, L"Prev", 772, 566, 90, CmdPrev, 36);
+    panelButton(commandsPageMask, L"Next", 870, 566, 90, CmdNext, 36);
+
+    // Features page: manual-play automation switches, mirrored live from the bot.
+    featToolBtn = panelButton(featuresPageMask, L"ON", 449, 252, 180, FeatToggleTool, 36);
+    featSwitchBackBtn = panelButton(featuresPageMask, L"ON", 449, 308, 180, FeatToggleSwitchBack, 36);
+    featEatBtn = panelButton(featuresPageMask, L"ON", 449, 364, 180, FeatToggleEat, 36);
+    featEatBelowEdit = panelEdit(featuresPageMask, L"12", 258, 420, 120, L"Eats below");
+    panelButton(featuresPageMask, L"Apply food level", 386, 420, 243, FeatEatBelowApply, 36);
+    autoUpdateBtn = panelButton(featuresPageMask, L"ON", 449, 476, 180, AutoUpdateToggle, 36);
+    featClutchBtn = panelButton(featuresPageMask, L"ON", 873, 252, 180, FeatToggleClutch, 36);
+    featPickupBtn = panelButton(featuresPageMask, L"ON", 873, 308, 180, FeatTogglePickup, 36);
+    featClutchMinEdit = panelEdit(featuresPageMask, L"5", 685, 364, 120, L"Min fall");
+    panelButton(featuresPageMask, L"Apply min fall", 813, 364, 243, FeatClutchMinApply, 36);
+    featPickupDelayEdit = panelEdit(featuresPageMask, L"0.25", 685, 420, 120, L"Pickup wait (s)");
+    panelButton(featuresPageMask, L"Apply pickup time", 813, 420, 243, FeatPickupDelayApply, 36);
+
+    // Gather page: schematic materials with collected/needed counts and exclude checkboxes.
+    gatherChestsEdit = panelEdit(gatherPageMask, L"", 258, 232, 798, L"Registered chest names, space separated (optional)");
+    gatherListView = control(L"SysListView32", L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP | WS_VSCROLL, 258, 272, 798, 206, GatherListView);
+    pageControls.push_back({gatherListView, gatherPageMask});
+    panelButton(gatherPageMask, L"Start (full)", 258, 490, 150, GatherStart, 36);
+    panelButton(gatherPageMask, L"Start (remaining)", 416, 490, 180, GatherRemaining, 36);
+    panelButton(gatherPageMask, L"Stop", 604, 490, 130, GatherStop, 36);
+    panelButton(gatherPageMask, L"Refresh", 742, 490, 130, GatherRefresh, 36);
+    gatherCraftTableEdit = panelEdit(gatherPageMask, L"", 258, 542, 240, L"Crafting table station");
+    gatherCraftFurnaceEdit = panelEdit(gatherPageMask, L"", 506, 542, 240, L"Furnace station (optional)");
+    panelButton(gatherPageMask, L"Set craft stations", 754, 542, 302, GatherCraftApply, 36);
 
     // Console page.
     panelButton(console, L"Compatibility", 748, 206, 150, Doctor, 32);
@@ -195,8 +265,8 @@ void paintPanel(HWND hwnd) {
     RECT client;
     GetClientRect(hwnd, &client);
     fill(dc, client, background);
-    fill(dc, rect(0, 0, railWidth, panelHeight), sidebar);
-    fill(dc, rect(railWidth - 1, 0, 1, panelHeight), border);
+    fill(dc, RECT{0, 0, px(railWidth), client.bottom}, sidebar);
+    fill(dc, RECT{px(railWidth - 1), 0, px(railWidth), client.bottom}, border);
     fill(dc, rect(0, 0, railWidth, 3), accent);
 
     const auto label = [&](const std::wstring& text, int x, int y, int width, int height = 20) {
@@ -210,8 +280,14 @@ void paintPanel(HWND hwnd) {
         drawText(dc, text, rect(x + 16, y, width - 16, 20), headingFont, foreground);
     };
 
-    roundBox(dc, rect(16, 18, 44, 44), 10, accentDark, accentDark);
-    drawText(dc, L"B", rect(16, 18, 44, 44), valueFont, RGB(255, 255, 255), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    if (panelLogoIcon) {
+        const RECT iconRect = rect(16, 18, 44, 44);
+        DrawIconEx(dc, iconRect.left, iconRect.top, panelLogoIcon, iconRect.right - iconRect.left,
+                   iconRect.bottom - iconRect.top, 0, nullptr, DI_NORMAL);
+    } else {
+        roundBox(dc, rect(16, 18, 44, 44), 10, accentDark, accentDark);
+        drawText(dc, L"B", rect(16, 18, 44, 44), valueFont, RGB(255, 255, 255), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    }
     drawText(dc, L"BARITONE", rect(70, 20, 132, 22), boldFont, foreground);
     label(L"BEDROCK PANEL", 70, 43, 132);
     fill(dc, rect(16, 82, 180, 1), border);
@@ -320,6 +396,42 @@ void paintPanel(HWND hwnd) {
     if (selectedPage == ConsolePage) {
         card(contentX, 196, contentWidth, 380);
         heading(L"ACTIVITY LOG", 258, 212, 460);
+    }
+    if (selectedPage == CommandsPage) {
+        card(contentX, 196, contentWidth, 380);
+        heading(L"COMMANDS", 258, 204, 300);
+        label(L"Double-click a row (or use the buttons) to fill the command bar.", 640, 206, 416);
+        label(L"SEARCH", 258, 214, 300);
+    }
+    if (selectedPage == FeaturesPage) {
+        card(contentX, 196, halfWidth, 316);
+        card(rightX, 196, halfWidth, 316);
+        heading(L"AUTO TOOL & EAT", 258, 212, 342);
+        heading(L"WATER BUCKET CLUTCH", 685, 212, 342);
+        drawText(dc, L"Manual auto tool", rect(258, 256, 185, 22), boldFont, foreground);
+        label(L"Switches to the fastest tool when you mine by hand", 258, 278, 185);
+        drawText(dc, L"Switch back", rect(258, 312, 185, 22), boldFont, foreground);
+        label(L"Return to your slot a few ticks after stopping", 258, 334, 185);
+        drawText(dc, L"Auto eat", rect(258, 368, 185, 22), boldFont, foreground);
+        label(L"Eats the most filling safe food when hungry", 258, 390, 185);
+        label(L"EAT BELOW THIS FOOD LEVEL", 258, 404, 360);
+        drawText(dc, L"Panel auto-update", rect(258, 480, 185, 22), boldFont, foreground);
+        label(L"Check GitHub for a newer release every 6 hours", 258, 502, 185);
+        drawText(dc, L"Water clutch", rect(685, 256, 185, 22), boldFont, foreground);
+        label(L"Place water just before landing and scoop it back", 685, 278, 185);
+        drawText(dc, L"Pick the water back up", rect(685, 312, 185, 22), boldFont, foreground);
+        label(L"After landing, wait the pickup time below", 685, 334, 185);
+        label(L"MINIMUM FALL (BLOCKS)", 685, 348, 360);
+        label(L"PICKUP WAIT AFTER LANDING (SECONDS)", 685, 404, 360);
+    }
+    if (selectedPage == GatherPage) {
+        card(contentX, 196, contentWidth, 392);
+        heading(L"GATHER MATERIALS", 258, 204, 300);
+        const auto gatherStatus = field("gather_status");
+        drawText(dc, wide(gatherStatus.empty() ? "Idle" : gatherStatus), rect(600, 204, 456, 20), boldFont, foreground);
+        label(L"DEPOSIT CHESTS (registered names, space separated)", 258, 216, 500);
+        label(L"MATERIALS - untick a material to exclude it", 258, 254, 500);
+        label(L"CRAFT STATIONS (for #gather craft)", 258, 526, 500);
     }
 
     card(contentX, 606, contentWidth, 68);

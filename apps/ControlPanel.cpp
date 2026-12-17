@@ -2,6 +2,13 @@
 #include <CommCtrl.h>
 #include <commdlg.h>
 #include <TlHelp32.h>
+#include <WinHttp.h>
+#include <ShlObj.h>
+#include <cwctype>
+#include <tuple>
+#ifndef ICC_LIST_VIEW_CLASS
+#define ICC_LIST_VIEW_CLASS 0x00001000
+#endif
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <array>
@@ -21,6 +28,12 @@
 #include "baritone/world/MapFrame.h"
 #include <optional>
 #include "baritone/utils/CommandLine.h"
+#include "CommandList.h"
+
+#ifndef BARITONE_BEDROCK_VERSION
+#define BARITONE_BEDROCK_VERSION "1.13.0"
+#endif
+constexpr const char* kPanelVersion = BARITONE_BEDROCK_VERSION;
 
 namespace {
 HWND window, logBox, commandBox, xBox, yBox, zBox, itemBox, countBox, fileBox, waitBox;
@@ -32,13 +45,20 @@ std::vector<std::string> commandHistory;
 int commandHistoryCursor = -1;
 enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Requirements, Repair, Clear,
     Rotate0, Rotate90, Rotate180, Rotate270, MirrorX, MirrorNone, AddGoal, AddMine, AddBuild, AddWait, TaskRun, TaskPause, TaskList, Why, Doctor, WorkflowEditor, TexturedPreview, ExportReport, ManualBuild, TechnicalAudit, WorldMap,
-    NavigationPage = 200, SchematicsPage, WorkflowsPage, SettingsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop,
+    NavigationPage = 200, SchematicsPage, WorkflowsPage, SettingsPage, ConsolePage, CommandsPage, FeaturesPage, GatherPage, FlowApply = 600, MapGo = 750, MapStop,
     PresetWood = 800, PresetDiamond, PresetIron, PresetCoal, PresetStone,
     DirPlusX, DirMinusX, DirPlusZ, DirMinusZ,
     QuickExplore, QuickFarm, QuickSurface, QuickAxis, QuickTunnel, FollowGo, FlyGo, GoToBlock,
     ToggleBreak, TogglePlace, ToggleFreeLook, ToggleLogMovement, ToggleChunkCache, ToggleElytraJump,
     SettingsList, SettingsReset, SettingsSave, UnloadBot, BuildNow,
-    ChipHelp, ChipDebug, ChipInv, ChipStop, LogClear, ToggleFluidsPlace };
+    ChipHelp, ChipDebug, ChipInv, ChipStop, LogClear, ToggleFluidsPlace,
+    FullscreenToggle = 900, InjectDll, ReloadDll, CheckUpdates,
+    CmdList, CmdPut, CmdRun, CmdHelpBtn, CmdPrev, CmdNext, CmdSearchEdit,
+    FeatToggleTool, FeatToggleSwitchBack, FeatToggleEat, FeatEatBelowApply, FeatToggleClutch, FeatClutchMinApply,
+    FeatTogglePickup, FeatPickupDelayApply, AutoUpdateToggle,
+    FeatEatBelowEdit, FeatClutchMinEdit, FeatPickupDelayEdit,
+    GatherListView, GatherStart, GatherRemaining, GatherStop, GatherCraftApply, GatherRefresh,
+    GatherChestsEdit, GatherCraftTableEdit, GatherCraftFurnaceEdit };
 std::string panelMessage;
 std::wstring wide(const std::string& text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -104,6 +124,7 @@ void send(std::string command) {
 #include "WorkflowEditor.inl"
 #include "MapPanel.inl"
 #include "PanelLayout.inl"
+#include "PanelUpdates.inl"
 std::string coordinates() { return utf8(value(xBox)) + " " + utf8(value(yBox)) + " " + utf8(value(zBox)); }
 void action(int id) {
     switch (id) {
@@ -145,6 +166,52 @@ void action(int id) {
         case SettingsList: switchPage(ConsolePage); send("#set list"); break;
         case SettingsReset: send("#set reset all"); break; case SettingsSave: send("#set save"); break;
         case UnloadBot: send("#unload"); break;
+        case FullscreenToggle: togglePanelFullscreen(); break;
+        case InjectDll: startInject(false); break;
+        case ReloadDll: startInject(true); break;
+        case CheckUpdates: startUpdateCheck(true); break;
+        case AutoUpdateToggle: {
+            const bool on = iniGet("auto_update", "1") != "0";
+            iniSet("auto_update", on ? "0" : "1");
+            syncFeatureButtons();
+            panelMessage = on ? "Panel auto-update turned off" : "Panel auto-update turned on";
+            InvalidateRect(window, nullptr, FALSE);
+            break;
+        }
+        case CmdPut: putSelectedInCommandBar(); break;
+        case CmdRun: {
+            const auto* command = selectedPanelCommand();
+            if (command) send("#" + std::string(command->name));
+            else { panelMessage = "Select a command first"; InvalidateRect(window, nullptr, FALSE); }
+            break;
+        }
+        case CmdHelpBtn: {
+            const auto* command = selectedPanelCommand();
+            if (command) send("#help " + std::string(command->name));
+            else { panelMessage = "Select a command first"; InvalidateRect(window, nullptr, FALSE); }
+            break;
+        }
+        case CmdPrev: cmdPageIndex = std::max(0, cmdPageIndex - 1); rebuildCommandList(); break;
+        case CmdNext: ++cmdPageIndex; rebuildCommandList(); break;
+        case FeatToggleTool: toggleSetting(featToolBtn, "manualAutoTool", field("manual_auto_tool")); break;
+        case FeatToggleSwitchBack: toggleSetting(featSwitchBackBtn, "manualAutoToolSwitchBack", field("manual_auto_tool_switch_back")); break;
+        case FeatToggleEat: toggleSetting(featEatBtn, "autoEat", field("auto_eat")); break;
+        case FeatToggleClutch: toggleSetting(featClutchBtn, "autoWaterClutch", field("auto_water_clutch")); break;
+        case FeatTogglePickup: toggleSetting(featPickupBtn, "waterClutchPickup", field("water_clutch_pickup")); break;
+        case FeatEatBelowApply: send("#set autoEatBelow " + utf8(value(featEatBelowEdit))); break;
+        case FeatClutchMinApply: send("#set waterClutchMinFall " + utf8(value(featClutchMinEdit))); break;
+        case FeatPickupDelayApply: send("#set waterClutchPickupDelayTicks " + utf8(value(featPickupDelayEdit))); break;
+        case GatherStart: startGatherFromPanel(false); break;
+        case GatherRemaining: startGatherFromPanel(true); break;
+        case GatherStop: send("#gather stop"); break;
+        case GatherRefresh: lastGatherStatus.clear(); populateGatherList(); break;
+        case GatherCraftApply: {
+            std::string command = "#gather craft " + utf8(value(gatherCraftTableEdit));
+            const std::string furnace = utf8(value(gatherCraftFurnaceEdit));
+            if (!furnace.empty()) command += " " + furnace;
+            send(std::move(command));
+            break;
+        }
         case ChipHelp: send("#help"); break; case ChipDebug: send("#debug"); break; case ChipInv: send("#inv all"); break; case ChipStop: send("#stop"); break;
         case LogClear: SetWindowTextW(logBox, L""); break;
     }
@@ -166,14 +233,16 @@ void refresh() {
             fields[line.substr(0, separator)] = line.substr(separator + 1);
         }
         constexpr std::array visibleFields{"connection", "version", "world", "dimension", "position",
-            "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production"};
+            "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production",
+            "manual_auto_tool", "manual_auto_tool_switch_back", "auto_eat", "auto_water_clutch", "water_clutch_pickup",
+            "gather_status", "gather_materials"};
         const bool changed = std::any_of(visibleFields.begin(), visibleFields.end(), [&](const char* key) {
             return fields[key] != field(key);
         });
         latestFields = std::move(fields);
         if (changed) {
-            if (breakToggleBtn) SetWindowTextW(breakToggleBtn, field("allowBreak") == "true" ? L"Breaking  ON" : L"Breaking  OFF");
-            if (placeToggleBtn) SetWindowTextW(placeToggleBtn, field("allowPlace") == "true" ? L"Placing  ON" : L"Placing  OFF");
+            syncFeatureButtons();
+            if (selectedPage == GatherPage) populateGatherList();
             InvalidateRect(window, nullptr, FALSE);
         }
     }
@@ -183,6 +252,10 @@ void refresh() {
         auto command = std::move(commands.front()); commands.pop_front();
         commandJob = std::async(std::launch::async, [pid = minecraftPid, command = std::move(command)] { return transact(pid, command, false); });
     }
+    pollUpdateJob();
+    pollInjectJob();
+    maybePeriodicUpdateCheck();
+    if (selectedPage == GatherPage && tick % 10 == 0) populateGatherList();
     if (tick % 10 != 0 && !logRefreshPending) return;
     if (selectedPage != ConsolePage) return;
     logRefreshPending = false;
@@ -195,13 +268,29 @@ void refresh() {
     }
 }
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
-    if (message == WM_CREATE) { window = hwnd; darkTitle(hwnd); createControls(); return 0; }
+    if (message == WM_CREATE) { window = hwnd; mainPanelWindow = hwnd; darkTitle(hwnd); createControls(); return 0; }
     if (message == WM_PAINT) { paintPanel(hwnd); return 0; }
     if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_SIZE && hwnd == mainPanelWindow) { applyLayoutScale(); return 0; }
+    if (message == WM_KEYDOWN && wparam == VK_F11) { togglePanelFullscreen(); return 0; }
+    if (message == WM_NOTIFY) {
+        auto* header = reinterpret_cast<NMHDR*>(lparam);
+        if (header->hwndFrom == gatherListView) handleGatherNotification(header);
+        return 0;
+    }
     if (auto result = themeMessage(message, wparam, lparam)) return *result;
+    if (message == WM_COMMAND && HIWORD(wparam) == EN_CHANGE && LOWORD(wparam) == CmdSearchEdit) {
+        cmdPageIndex = 0;
+        rebuildCommandList();
+        return 0;
+    }
+    if (message == WM_COMMAND && HIWORD(wparam) == LBN_DBLCLK && LOWORD(wparam) == CmdList) {
+        putSelectedInCommandBar();
+        return 0;
+    }
     if (message == WM_COMMAND && HIWORD(wparam) == BN_CLICKED) {
         const int id = LOWORD(wparam);
-        if (id >= NavigationPage && id <= ConsolePage) switchPage(id);
+        if (id >= NavigationPage && id <= GatherPage) switchPage(id);
         else action(id);
         return 0;
     }
@@ -212,6 +301,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
 }
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetProcessDPIAware();
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LIST_VIEW_CLASS};
+    InitCommonControlsEx(&controls);
     dpi = GetDpiForSystem();
     RECT workArea{};
     if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0))

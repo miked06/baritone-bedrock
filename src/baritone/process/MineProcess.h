@@ -19,6 +19,8 @@ public:
 
     void mine(int quantity, BlockFilter filter);
     void cancel() { onLostControl(); }
+    // Blocks #mine is currently heading for (renderTargetedBlocks).
+    const std::vector<BlockPos>& targets() const { return knownOreLocations_; }
     bool isActive() override { return filter_.has_value(); }
     std::optional<PathingCommand> onTick(bool calcFailed, bool isSafeToCancel) override;
     void onLostControl() override;

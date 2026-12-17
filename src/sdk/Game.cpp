@@ -1,6 +1,7 @@
 #include "sdk/Game.h"
 
 #include "core/GameVersion.h"
+#include "core/Paths.h"
 
 #include <cmath>
 #include <algorithm>
@@ -240,12 +241,57 @@ std::string Level::name() const {
     return name;
 }
 
+const HitResult* Level::hitResult() const {
+    if (!this) return nullptr;
+    // The game's getHitResult (vtable 0x14F) is `mov rax, [rcx+disp32]; ret`.
+    // Read the member offset from it so game updates that move the field keep working.
+    static std::ptrdiff_t offset = [this]() -> std::ptrdiff_t {
+        if (!mem::isReadable(this, sizeof(void*))) return 0;
+        void** vt = mem::vtable(this);
+        constexpr std::size_t slot = offsets::Level_vt_getHitResult;
+        if (mem::isReadable(vt, (slot + 1) * sizeof(void*))) {
+            const void* fn = vt[slot];
+            const auto* code = static_cast<const uint8_t*>(fn);
+            if (mem::isReadable(code, 8) && code[0] == 0x48 && code[1] == 0x8B && code[2] == 0x81 && code[7] == 0xC3) {
+                int32_t disp = 0;
+                std::memcpy(&disp, code + 3, sizeof(disp));
+                if (disp > 0 && disp < 0x4000) return disp;
+            }
+        }
+        // Fallback: pick the candidate that currently holds a readable HitResult.
+        for (std::ptrdiff_t candidate : {std::ptrdiff_t{0x1E8}, std::ptrdiff_t{0x1F0}}) {
+            const void* p = mem::member<const void*>(this, candidate);
+            if (mem::isReadable(p, sizeof(HitResult))) return candidate;
+        }
+        return offsets::Level_hitResult;
+    }();
+    return mem::member<const HitResult*>(this, offset);
+}
 std::string Level::id() const {
-    if (!mem::isReadable(this, offsets::Level_levelId + sizeof(std::string))) return {};
-    const auto& value = mem::member<std::string>(this, offsets::Level_levelId);
-    if (value.empty() || value.size() > 128 || value.capacity() < value.size() ||
-        !mem::isReadable(value.data(), value.size() + 1)) return {};
-    return value;
+    if (!this) return {};
+    auto readAt = [this](std::ptrdiff_t offset) -> std::string {
+        if (!mem::isReadable(this, offset + sizeof(std::string))) return {};
+        const auto& value = mem::member<std::string>(this, offset);
+        if (value.empty() || value.size() > 128 || value.capacity() < value.size() ||
+            !mem::isReadable(value.data(), value.size() + 1)) return {};
+        return value;
+    };
+    static std::ptrdiff_t matched = 0;
+    if (matched) {
+        std::string value = readAt(matched);
+        if (paths::isLocalSaveId(value)) return value;
+        matched = 0;
+    }
+    // 26.70 stores the save id at +0x260, 26.71 at +0x258: recognize the field
+    // by matching the actual local save folders.
+    for (std::ptrdiff_t candidate : {std::ptrdiff_t{0x260}, std::ptrdiff_t{0x258}}) {
+        std::string value = readAt(candidate);
+        if (paths::isLocalSaveId(value)) {
+            matched = candidate;
+            return value;
+        }
+    }
+    return {};
 }
 
 Vec4 rotationToQuaternion(float pitch, float yaw) {

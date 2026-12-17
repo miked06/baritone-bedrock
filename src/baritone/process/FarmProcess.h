@@ -15,6 +15,8 @@ public:
     using Process::Process;
 
     void farm(int range, BlockPos center);
+    // Crops #farm is currently heading for (renderTargetedBlocks).
+    std::vector<BlockPos> targets() const { return locations_.value_or(std::vector<BlockPos>{}); }
     void harvest(std::string crop,int additional,int range,BlockPos center);
     static std::string cropDrop(const std::string& crop);
     bool succeeded() const{return succeeded_;}

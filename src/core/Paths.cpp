@@ -24,17 +24,41 @@ const std::filesystem::path& dataDir() {
     return dir;
 }
 
+bool validWorldId(std::string_view levelId) {
+    return !levelId.empty() && levelId.size() <= 64 &&
+        levelId.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-=+") == std::string_view::npos;
+}
+
+namespace {
+std::filesystem::path usersRoot() {
+    PWSTR roaming = nullptr;
+    std::filesystem::path users;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming)))
+        users = std::filesystem::path(roaming) / "Minecraft Bedrock" / "Users";
+    CoTaskMemFree(roaming);
+    return users;
+}
+}  // namespace
+
+bool isLocalSaveId(std::string_view levelId) {
+    if (!validWorldId(levelId)) return false;
+    const auto users = usersRoot();
+    if (users.empty()) return false;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(users, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code check;
+        if (std::filesystem::exists(it->path() / "games" / "com.mojang" / "minecraftWorlds" / levelId / "level.dat", check))
+            return true;
+    }
+    return false;
+}
+
 std::string worldKey(std::string_view levelId) {
     // Local IDs are directory names. Check for the matching save rather than
     // relying on a server-supplied name or treating it as a filesystem path.
-    const bool valid = !levelId.empty() && levelId.size() <= 64 &&
-        levelId.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-=+") == std::string_view::npos;
+    const bool valid = validWorldId(levelId);
     if (valid) {
-        PWSTR roaming = nullptr;
-        std::filesystem::path users;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming)))
-            users = std::filesystem::path(roaming) / "Minecraft Bedrock" / "Users";
-        CoTaskMemFree(roaming);
+        const auto users = usersRoot();
         std::error_code ec;
         std::u8string account;
         bool ambiguous = false;

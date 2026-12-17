@@ -10,6 +10,7 @@
 #include <deque>
 
 #include "baritone/Settings.h"
+#include "baritone/world/BlockStateInterface.h"
 #include "core/Bot.h"
 #include "core/Log.h"
 #include "core/Perf.h"
@@ -17,6 +18,7 @@
 #include "memory/Hooks.h"
 #include "memory/Signatures.h"
 #include "platform/PathRenderer.h"
+#include "platform/WorldTracker.h"
 #include "sdk/Game.h"
 #include "sdk/Recipes.h"
 #include "sdk/Render.h"
@@ -27,6 +29,10 @@ namespace {
 DWORD g_updateThread = 0;  // the thread running MinecraftGame::_update (logged with the mouse thread)
 std::atomic<uint64_t> g_holdUseUntil{0};
 
+// manualAutoTool vtable detours, defined further below.
+void ensureGameModeHooks();
+void tickManualToolRestore();
+
 // ---- MultiPlayerLevel::_subTick: one call per client tick (20/s) while in a world ----
 using SubTickFn = void(__fastcall*)(void* level);
 SubTickFn g_subTick = nullptr;
@@ -35,6 +41,7 @@ void __fastcall subTick(void* level) {
     hooks::Guard guard;
     sdk::g_tickLevel = static_cast<sdk::Level*>(level);
     safe::run("tick", [level] { Bot::get().onTick(level); });
+    safe::run("manual tool restore", [] { tickManualToolRestore(); });
     g_subTick(level);
 }
 
@@ -48,6 +55,7 @@ void __fastcall update(void* game) {
     perf::Scope timing(perf::Metric::GameUpdate);
     g_updateThread = GetCurrentThreadId();
     g_update(game);
+    safe::run("game mode hooks", [] { ensureGameModeHooks(); });
     safe::run("frame", [] { Bot::get().onFrame(); });
 }
 
@@ -248,6 +256,175 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
     return g_mouseInput(a1, a2, a3);
 }
 
+// ---- manualAutoTool: swap the GameMode vtable destroy entries so a manual mine
+// switches to the fastest hotbar tool before the game starts breaking. A vtable
+// slot is data, so MinHook cannot detour it: the entries are replaced directly
+// (the page is made writable) and restored on unload. ----
+using StartDestroyFn = bool(__fastcall*)(void*, const sdk::BlockPos&, uint8_t, bool&);
+using ContinueDestroyFn = bool(__fastcall*)(void*, const sdk::BlockPos&, uint8_t, const sdk::Vec3&, bool&);
+using StopDestroyFn = void(__fastcall*)(void*, const sdk::BlockPos&);
+bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, bool& hasDestroyed);
+bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, const sdk::Vec3& playerPos,
+                                     bool& hasDestroyed);
+void __fastcall stopDestroyBlock(void* self, const sdk::BlockPos& pos);
+StartDestroyFn g_origStartDestroy = nullptr;
+ContinueDestroyFn g_origContinueDestroy = nullptr;
+StopDestroyFn g_origStopDestroy = nullptr;
+void** g_gameModeVt = nullptr;
+bool g_gameModeHooked = false;
+
+struct ManualToolState {
+    bool active = false;
+    int originalSlot = -1;
+    int toolSlot = -1;
+    bool userOverride = false;
+    uint64_t restoreAtTick = 0;  // Bot ticks; 0 = not scheduled
+    baritone::BlockPos pos{};
+    bool hasPos = false;
+};
+ManualToolState g_manualTool;
+
+bool patchVtableSlot(void** vt, int slot, void* fn) {
+    DWORD oldProtection = 0;
+    if (!VirtualProtect(&vt[slot], sizeof(void*), PAGE_READWRITE, &oldProtection)) return false;
+    vt[slot] = fn;
+    DWORD ignored = 0;
+    VirtualProtect(&vt[slot], sizeof(void*), oldProtection, &ignored);
+    return true;
+}
+
+void restoreGameModeVtable() {
+    if (!g_gameModeHooked || !g_gameModeVt) return;
+    if (g_origStartDestroy) patchVtableSlot(g_gameModeVt, 1, reinterpret_cast<void*>(g_origStartDestroy));
+    if (g_origContinueDestroy) patchVtableSlot(g_gameModeVt, 3, reinterpret_cast<void*>(g_origContinueDestroy));
+    if (g_origStopDestroy) patchVtableSlot(g_gameModeVt, 4, reinterpret_cast<void*>(g_origStopDestroy));
+    g_gameModeHooked = false;
+    g_gameModeVt = nullptr;
+}
+
+void ensureGameModeHooks() {
+    auto* client = sdk::ClientInstance::get();
+    auto* player = client ? client->localPlayer() : nullptr;
+    if (!player) return;
+    auto* gameMode = player->gameMode();
+    if (!gameMode || !mem::isReadable(gameMode, sizeof(void*))) return;
+    void** vt = mem::vtable(gameMode);
+    if (!vt || !mem::isReadable(vt, 5 * sizeof(void*))) return;
+    if (g_gameModeHooked && g_gameModeVt == vt) return;
+    if (g_gameModeHooked) restoreGameModeVtable();
+    g_origStartDestroy = reinterpret_cast<StartDestroyFn>(vt[1]);
+    g_origContinueDestroy = reinterpret_cast<ContinueDestroyFn>(vt[3]);
+    g_origStopDestroy = reinterpret_cast<StopDestroyFn>(vt[4]);
+    if (!patchVtableSlot(vt, 1, reinterpret_cast<void*>(&startDestroyBlock)) ||
+        !patchVtableSlot(vt, 3, reinterpret_cast<void*>(&continueDestroyBlock)) ||
+        !patchVtableSlot(vt, 4, reinterpret_cast<void*>(&stopDestroyBlock))) {
+        g_origStartDestroy = nullptr;
+        g_origContinueDestroy = nullptr;
+        g_origStopDestroy = nullptr;
+        return;
+    }
+    g_gameModeVt = vt;
+    g_gameModeHooked = true;
+    logger::debug("manualAutoTool: GameMode vtable destroy entries replaced");
+}
+
+// True only for a human-driven mine: the bot's own breaking goes through the
+// same GameMode slots but while it controls the player (process in control,
+// input override active, or its breaking_ tracker set).
+bool manualToolAllowed() {
+    const auto& settings = baritone::Settings::get();
+    if (!settings.manualAutoTool) return false;
+    auto& bot = Bot::get();
+    auto& player = bot.player();
+    if (!player.valid() || player.isCreative()) return false;
+    if (player.breakingPos()) return false;
+    if (bot.input().controlling()) return false;
+    if (bot.baritone().control().mostRecentInControl()) return false;
+    return true;
+}
+
+void applyManualTool(const baritone::BlockPos& pos, bool isStart) {
+    auto& bot = Bot::get();
+    auto& player = bot.player();
+    auto snapshot = platform::WorldTracker::get().snapshot();
+    if (!snapshot) return;
+    baritone::BlockStateInterface blocks(snapshot);
+    const baritone::BlockProps& props = blocks.props(pos.x, pos.y, pos.z);
+    if (props.type == baritone::BlockType::Air || props.hardness < 0) return;
+    const int best = bot.inventory().bestSlotFor(props, baritone::Settings::get().preferSilkTouch);
+    const int selected = player.selectedSlot();
+    if (!g_manualTool.active) {
+        g_manualTool.active = true;
+        g_manualTool.originalSlot = selected;
+        g_manualTool.userOverride = false;
+        g_manualTool.toolSlot = selected;
+    } else if (g_manualTool.userOverride) {
+        g_manualTool.pos = pos;
+        g_manualTool.hasPos = true;
+        return;  // the player changed slot by hand while mining: leave it alone
+    }
+    g_manualTool.restoreAtTick = 0;
+    g_manualTool.pos = pos;
+    g_manualTool.hasPos = true;
+    if (selected != g_manualTool.toolSlot && !isStart && g_manualTool.toolSlot >= 0 &&
+        selected != g_manualTool.originalSlot) {
+        g_manualTool.userOverride = true;  // moved away from our slot themselves
+        return;
+    }
+    if (selected == best) {
+        g_manualTool.toolSlot = best;
+        return;
+    }
+    if (isStart || selected == g_manualTool.toolSlot ||
+        (g_manualTool.hasPos && pos == g_manualTool.pos)) {
+        player.selectSlot(best);
+        g_manualTool.toolSlot = best;
+    }
+}
+
+bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, bool& hasDestroyed) {
+    hooks::Guard guard;
+    safe::run("manual auto tool (start)", [&] {
+        if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, true);
+    });
+    return g_origStartDestroy(self, pos, face, hasDestroyed);
+}
+
+bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, const sdk::Vec3& playerPos,
+                                     bool& hasDestroyed) {
+    hooks::Guard guard;
+    safe::run("manual auto tool (continue)", [&] {
+        if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, false);
+    });
+    return g_origContinueDestroy(self, pos, face, playerPos, hasDestroyed);
+}
+
+void __fastcall stopDestroyBlock(void* self, const sdk::BlockPos& pos) {
+    hooks::Guard guard;
+    safe::run("manual auto tool (stop)", [&] {
+        if (g_manualTool.active && !g_manualTool.userOverride &&
+            baritone::Settings::get().manualAutoToolSwitchBack && manualToolAllowed())
+            g_manualTool.restoreAtTick = Bot::get().ticks() + 3;
+    });
+    g_origStopDestroy(self, pos);
+}
+
+void tickManualToolRestore() {
+    if (!g_manualTool.active || !g_manualTool.restoreAtTick) return;
+    auto& bot = Bot::get();
+    if (bot.ticks() < g_manualTool.restoreAtTick) return;
+    g_manualTool.restoreAtTick = 0;
+    auto& player = bot.player();
+    if (!g_manualTool.userOverride && player.valid() && g_manualTool.originalSlot >= 0 &&
+        player.selectedSlot() == g_manualTool.toolSlot)
+        player.selectSlot(g_manualTool.originalSlot);
+    g_manualTool.active = false;
+    g_manualTool.originalSlot = -1;
+    g_manualTool.toolSlot = -1;
+    g_manualTool.userOverride = false;
+    g_manualTool.hasPos = false;
+}
+
 }  // namespace
 
 void requestClick(int button) { g_clickRequest = button; }
@@ -268,6 +445,22 @@ std::optional<SelectionClick> pollSelectionClick() {
     SelectionClick click = g_selectionClicks.front();
     g_selectionClicks.pop_front();
     return click;
+}
+
+void uninstallGameModeHooks() {
+    restoreGameModeVtable();
+    g_manualTool = {};
+}
+
+ManualToolInfo manualToolInfo() {
+    ManualToolInfo info;
+    info.enabled = baritone::Settings::get().manualAutoTool;
+    info.active = g_manualTool.active;
+    info.originalSlot = g_manualTool.originalSlot;
+    info.toolSlot = g_manualTool.toolSlot;
+    info.userOverride = g_manualTool.userOverride;
+    if (g_manualTool.hasPos) info.pos = g_manualTool.pos;
+    return info;
 }
 
 bool install() {

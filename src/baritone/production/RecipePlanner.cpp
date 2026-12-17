@@ -132,7 +132,13 @@ void RecipeBook::load(const std::filesystem::path& file) {
         }
         parsed.set(std::move(recipe));
     }
-    recipes_ = std::move(parsed.recipes_);
+    // A loaded catalog merges over the built-in basics instead of replacing
+    // them, so outputs the file does not mention keep their planning recipes.
+    for (auto& [item, recipe] : parsed.recipes_) {
+        if (!recipes_.contains(item) && recipes_.size() >= 2048)
+            throw std::invalid_argument("Recipe catalog exceeds 2048 outputs");
+        recipes_[item] = std::move(recipe);
+    }
 }
 RecipeBook RecipeBook::vanillaBasics() {
     RecipeBook result;

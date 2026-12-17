@@ -6,6 +6,7 @@
 #include <memory>
 #include <atomic>
 
+#include "baritone/Settings.h"
 #include "baritone/pathing/goals/Goal.h"
 #include "baritone/pathing/calc/PathPreview.h"
 #include "baritone/cache/CachedMesh.h"
@@ -29,6 +30,15 @@ public:
 
     struct Frame {
         std::optional<baritone::BlockPos> clickTarget, clickStart;
+        // A block outline with its own color (dangerous blocks, #highlight).
+        struct ColoredBox {
+            baritone::BlockPos pos;
+            baritone::Color color;
+        };
+        std::vector<baritone::BlockPos> targeted;    // renderTargetedBlocks, closest first
+        bool targetedIgnoreDepth = true;
+        std::vector<ColoredBox> dangerous;           // renderDangerousBlocks
+        std::vector<ColoredBox> highlighted;         // #highlight
         std::optional<baritone::BlockPos> assistedBlock;
         std::optional<std::pair<baritone::BlockPos, baritone::BlockPos>> schematicBounds;
         std::shared_ptr<const std::vector<baritone::SchematicWorkspace::PreviewCell>> schematicPreview;

@@ -280,7 +280,36 @@ struct Color {
     X(bool, elytraAllowAboveRoof, false, "Elytra: allow flying above the nether roof") \
     X(bool, elytraUseCache, true, "Elytra: use the chunk cache for the flight path") \
     X(bool, elytraAllowAboveBuildLimit, true, "Elytra: fly above the build limit on long trips") \
-    X(int, elytraLongDistanceThreshold, 500, "Elytra: trips longer than this may fly above the build limit")
+    X(int, elytraLongDistanceThreshold, 500, "Elytra: trips longer than this may fly above the build limit")       \
+    /* ---- added for 1.11.2 - 1.13.0 ---- */ \
+    X(bool, renderTargetedBlocks, true, "Outline the blocks the active process is going for") \
+    X(Color, colorTargetedBlocks, (Color{255, 128, 0}), "Color of the targeted blocks") \
+    X(int, targetedBlocksRenderLimit, 64, "Maximum number of targeted blocks drawn") \
+    X(bool, renderTargetedBlocksIgnoreDepth, true, "Render the targeted blocks through walls") \
+    X(bool, manualAutoTool, true, "Switch to the best hotbar tool when you start breaking a block by hand") \
+    X(bool, manualAutoToolSwitchBack, true, "Return to the previous slot after manual mining stops") \
+    X(bool, autoEat, true, "Eat the most filling safe hotbar food when hungry") \
+    X(int, autoEatBelow, 12, "Food level below which autoEat eats") \
+    X(bool, autoWaterClutch, true, "Place a water bucket just before landing and pick it up") \
+    X(int, waterClutchMinFall, 5, "Minimum fall in blocks for the water bucket clutch") \
+    X(double, waterClutchPickupDelayTicks, 0.25, "Seconds to wait after landing before picking the water back up") \
+    X(bool, waterClutchPickup, true, "Pick the water bucket back up after landing in it") \
+    X(bool, renderDangerousBlocks, true, "Outline dangerous blocks nearby through walls") \
+    X(int, dangerousBlocksRadius, 16, "Radius of rendered dangerous blocks") \
+    X(BlockList, highlightBlocks, BlockList(), "Block types outlined through walls by #highlight") \
+    X(int, highlightBlocksRadius, 48, "Radius of the #highlight outlines") \
+    X(bool, lookingAtHud, true, "Show the name of the block under the crosshair above the coordinates") \
+    X(int, lookingAtHudX, 0, "Horizontal offset of the crosshair block name HUD") \
+    X(int, lookingAtHudY, 0, "Vertical offset of the crosshair block name HUD") \
+    X(double, lookingAtHudScale, 1.0, "Scale of the crosshair block name HUD") \
+    X(int, gatherDepositAtFreeSlots, 1, "Deposit gathered materials when this many hotbar/main slots are free") \
+    X(int, gatherKeepThrowaway, 64, "Keep this many throwaway blocks before depositing them") \
+    X(int, gatherMaterialTimeoutMinutes, 15, "Skip a gather material after this many minutes with nothing collected") \
+    X(bool, gatherDepositOther, false, "Also deposit other mined blocks when the inventory would stay full") \
+    X(BlockList, gatherExclude, BlockList(), "Materials excluded from #gather") \
+    X(std::string, gatherCraftTable, "", "Registered crafting table station used by #gather craft") \
+    X(std::string, gatherCraftFurnace, "", "Registered furnace station used by #gather craft") \
+    X(int, gatherCraftBatch, 8, "Batch size for crafting gather materials with #produce")
 
 struct Settings {
 #define BARITONE_SETTING_FIELD(type, name, def, desc) type name = def;

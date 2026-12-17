@@ -46,6 +46,7 @@
 #include "baritone/schematic/PreviewExport.h"
 #include "baritone/schematic/SchematicLoadJob.h"
 #include "baritone/schematic/SchematicSurvey.h"
+#include "baritone/process/GatherProcess.h"
 #include "baritone/schematic/SchematicExport.h"
 #include "baritone/task/TaskQueue.h"
 #include "baritone/task/Workflow.h"
@@ -2523,6 +2524,34 @@ TEST(schematic_survey_counts_only_live_differences_and_yields) {
     CHECK(survey.revision() == 7);
 }
 
+TEST(gather_classifies_mineable_and_craftable_materials) {
+    CHECK((baritone::GatherProcess::mineBlocksFor("minecraft:oak_log") == std::vector<std::string>{"minecraft:oak_log"}));
+    CHECK(baritone::GatherProcess::mineBlocksFor("minecraft:cobblestone").front() == "minecraft:stone");
+    CHECK((baritone::GatherProcess::mineBlocksFor("minecraft:diamond") == std::vector<std::string>{"minecraft:diamond_ore", "minecraft:deepslate_diamond_ore"}));
+    CHECK(baritone::GatherProcess::mineBlocksFor("minecraft:planks").empty());
+    const auto book = RecipeBook::vanillaBasics();
+    CHECK(baritone::GatherProcess::isCraftable("minecraft:stick", book));
+    CHECK(!baritone::GatherProcess::isCraftable("minecraft:bedrock", book));
+}
+
+TEST(schematic_survey_full_counts_the_whole_placement) {
+    TestWorld world(1);
+    world.set(0, 1, 0, Blocks::get().dirt);
+    world.set(2, 1, 0, Blocks::get().dirt);
+    world.set(3, 1, 0, Blocks::get().stone);
+    std::vector<int> indices(49, -1);
+    indices[0] = indices[1] = indices[3] = indices[48] = 0; indices[2] = 1;
+    SchematicSurvey survey;
+    survey.start(std::make_shared<StaticSchematic>(BlockPos{49, 1, 1},
+        std::vector<DesiredBlock>{DesiredBlock::block("minecraft:stone"), DesiredBlock::air()}, indices), {0, 1, 0}, 9, true);
+    while (survey.active()) survey.step(*world.snapshot(), 5);
+    const auto r = survey.result();
+    CHECK(survey.full());
+    // All four stone placements count, including the matching one and the unloaded one.
+    CHECK(r.items.at("minecraft:stone") == 4);
+    CHECK(r.matching == 1 && r.wrong == 1 && r.missing == 1 && r.extra == 1 && r.unknown == 1);
+}
+
 TEST(schematic_survey_samples_each_issue_type_independently) {
     using D = SchematicWorkspace::Difference;
     TestWorld world(1);
@@ -3663,6 +3692,17 @@ TEST(imported_recipe_catalog_supports_more_than_starter_size_and_refuses_truncat
     CHECK(restored.recipes().size()==512 && restored.plan("item_511",1,{{"dirt",1}}).ready());
     {std::ofstream bad(file);bad<<"BARITONE_RECIPES 1\n\"torch\" 4 1 1 1";}
     bool refused=false;try{restored.load(file);}catch(const std::invalid_argument&){refused=true;}CHECK(refused && restored.recipes().size()==512);
+}
+
+TEST(loaded_recipe_catalog_keeps_the_builtin_basics) {
+    TempDir tmp;RecipeBook imported;
+    imported.set({"minecraft:glass",1,{{{"minecraft:sand"},1}}});
+    const auto file=tmp.path/"imported.txt";imported.save(file);
+    RecipeBook book=RecipeBook::vanillaBasics();
+    book.load(file);
+    CHECK(book.recipes().contains("minecraft:glass"));        // from the file
+    CHECK(book.recipes().contains("minecraft:stick"));        // builtin basic kept
+    CHECK(book.plan("stick",1,{{"minecraft:oak_planks",2}}).ready());
 }
 
 TEST(manual_build_hints_skip_matching_protected_unloaded_and_unsupported_blocks) {

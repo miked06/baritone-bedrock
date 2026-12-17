@@ -14,6 +14,8 @@ public:
     using Process::Process;
 
     void getToBlock(BlockFilter filter);
+    // Blocks #goto <block> is currently heading for (renderTargetedBlocks).
+    std::vector<BlockPos> targets() const { return knownLocations_.value_or(std::vector<BlockPos>{}); }
     bool isActive() override { return filter_.has_value(); }
     std::optional<PathingCommand> onTick(bool calcFailed, bool isSafeToCancel) override;
     void onLostControl() override;

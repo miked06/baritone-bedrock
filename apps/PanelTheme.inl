@@ -18,12 +18,16 @@ constexpr COLORREF success = RGB(52, 211, 153);
 constexpr COLORREF successSoft = RGB(18, 48, 40);
 
 UINT dpi = 96;
+double uiScale = 1.0;  // layout scale on top of the DPI scale (window resizing)
+HWND mainPanelWindow = nullptr;  // the main panel window (controls registered for scaling live here)
+struct LayoutControl { HWND hwnd; int x, y, w, h; };
+std::vector<LayoutControl> layoutControls;
 int selectedPage = NavigationPage;
 HFONT font, smallFont, boldFont, titleFont, valueFont, monoFont, iconFont, headingFont, presetFont;
 HBRUSH backgroundBrush, inputBrush;
 HWND hoveredButton = nullptr;
 
-int px(int logical) { return MulDiv(logical, static_cast<int>(dpi), 96); }
+int px(int logical) { return static_cast<int>(std::lround(logical * (dpi / 96.0) * uiScale)); }
 RECT rect(int x, int y, int w, int h) { return {px(x), px(y), px(x + w), px(y + h)}; }
 
 HFONT makeFont(int size, int weight, const wchar_t* family = L"Segoe UI") {
@@ -31,7 +35,7 @@ HFONT makeFont(int size, int weight, const wchar_t* family = L"Segoe UI") {
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, family);
 }
 
-void createTheme() {
+void createFonts() {
     font = makeFont(14, FW_NORMAL);
     smallFont = makeFont(12, FW_NORMAL);
     boldFont = makeFont(14, FW_SEMIBOLD);
@@ -41,12 +45,20 @@ void createTheme() {
     valueFont = makeFont(20, FW_SEMIBOLD);
     monoFont = makeFont(13, FW_NORMAL, L"Consolas");
     iconFont = makeFont(16, FW_NORMAL, L"Segoe MDL2 Assets");
+}
+
+void destroyFonts() {
+    for (auto object : {font, smallFont, boldFont, titleFont, valueFont, monoFont, iconFont, headingFont, presetFont}) DeleteObject(object);
+}
+
+void createTheme() {
+    createFonts();
     backgroundBrush = CreateSolidBrush(background);
     inputBrush = CreateSolidBrush(inputBackground);
 }
 
 void destroyTheme() {
-    for (auto object : {font, smallFont, boldFont, titleFont, valueFont, monoFont, iconFont, headingFont, presetFont}) DeleteObject(object);
+    destroyFonts();
     DeleteObject(backgroundBrush);
     DeleteObject(inputBrush);
 }
@@ -60,7 +72,7 @@ void darkTitle(HWND hwnd) {
 }
 
 HWND panelWindow(const wchar_t* name, const wchar_t* title, int width, int height, HWND owner, HINSTANCE instance) {
-    constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN;
     RECT client = rect(0, 0, width, height);
     AdjustWindowRectExForDpi(&client, style, FALSE, WS_EX_CONTROLPARENT, GetDpiForSystem());
     const int outerWidth = client.right - client.left;
@@ -127,8 +139,10 @@ HWND control(const wchar_t* type, const wchar_t* label, DWORD style, int x, int 
     const bool clickable = kind == L"BUTTON";
     if (clickable) style = (style & ~BS_TYPEMASK) | BS_OWNERDRAW;
     if (edit) style |= WS_BORDER;
+    const HWND parent = window;
     HWND out = CreateWindowExW(0, type, label, WS_CHILD | WS_VISIBLE | style,
-        px(x), px(y), px(width), px(height), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+        px(x), px(y), px(width), px(height), parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+    if (parent == mainPanelWindow) layoutControls.push_back({out, x, y, width, height});
     SendMessageW(out, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
     if (clickable) SetWindowSubclass(out, trackButton, 1, 0);
     if (edit || kind == L"LISTBOX") SetWindowTheme(out, L"DarkMode_Explorer", nullptr);
@@ -142,7 +156,7 @@ HWND button(const wchar_t* label, int x, int y, int width, int id, int height = 
 
 void paintButton(const DRAWITEMSTRUCT& item) {
     const int id = static_cast<int>(item.CtlID);
-    const bool nav = id >= NavigationPage && id <= ConsolePage;
+    const bool nav = id >= NavigationPage && id <= GatherPage;
     const bool current = nav && id == selectedPage;
     const bool hover = hoveredButton == item.hwndItem;
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
@@ -152,7 +166,8 @@ void paintButton(const DRAWITEMSTRUCT& item) {
     const bool stop = id == Stop || id == MapStop || id == UnloadBot || id == Clear;
     const bool primary = id == Send || id == Go || id == Mine || id == Preview || id == BuildNow ||
         id == TaskRun || id == FlowApply || id == MapGo;
-    const bool toggle = id == ToggleBreak || id == TogglePlace;
+    const bool toggle = id == ToggleBreak || id == TogglePlace || id == FeatToggleTool || id == FeatToggleSwitchBack ||
+        id == FeatToggleEat || id == FeatToggleClutch || id == FeatTogglePickup || id == AutoUpdateToggle;
     const std::wstring text = value(item.hwndItem);
     const bool toggleOn = toggle && text.size() >= 2 && text.compare(text.size() - 2, 2, L"ON") == 0;
 
@@ -179,7 +194,7 @@ void paintButton(const DRAWITEMSTRUCT& item) {
     auto label = item.rcItem;
     UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
     if (nav) {
-        constexpr std::array<const wchar_t*, 5> symbols{L"\uE80F", L"\uE7B8", L"\uE9D9", L"\uE713", L"\uE756"};
+        constexpr std::array<const wchar_t*, 8> symbols{L"\uE80F", L"\uE7B8", L"\uE9D9", L"\uE713", L"\uE756", L"\uE8A5", L"\uE9E9", L"\uE8F1"};
         auto icon = label;
         icon.left += px(13);
         icon.right = icon.left + px(24);

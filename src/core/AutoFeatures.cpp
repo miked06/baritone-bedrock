@@ -1,0 +1,513 @@
+#include "core/Bot.h"
+
+#include <Windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <map>
+#include <unordered_set>
+
+#include "baritone/Settings.h"
+#include "baritone/cache/WorldScanner.h"
+#include "baritone/world/BlockStateInterface.h"
+#include "core/Chat.h"
+#include "core/Log.h"
+#include "hooks/GameHooks.h"
+#include "platform/WorldTracker.h"
+#include "sdk/Game.h"
+
+namespace {
+
+using namespace baritone;
+
+// Hunger restored per item; only safe foods are eaten automatically.
+int foodNutrition(std::string_view name) {
+    static const std::map<std::string_view, int> foods = {
+        {"minecraft:cooked_beef", 8}, {"minecraft:cooked_porkchop", 8}, {"minecraft:cooked_mutton", 6},
+        {"minecraft:cooked_rabbit", 5}, {"minecraft:cooked_chicken", 6}, {"minecraft:cooked_cod", 5},
+        {"minecraft:cooked_salmon", 6}, {"minecraft:beef", 3}, {"minecraft:porkchop", 3},
+        {"minecraft:mutton", 2}, {"minecraft:rabbit", 3}, {"minecraft:cod", 2}, {"minecraft:salmon", 2},
+        {"minecraft:bread", 5}, {"minecraft:pumpkin_pie", 8}, {"minecraft:cookie", 2},
+        {"minecraft:melon_slice", 2}, {"minecraft:sweet_berries", 2}, {"minecraft:glow_berries", 2},
+        {"minecraft:carrot", 3}, {"minecraft:golden_carrot", 6}, {"minecraft:potato", 1},
+        {"minecraft:baked_potato", 5}, {"minecraft:beetroot", 1}, {"minecraft:dried_kelp", 1},
+        {"minecraft:mushroom_stew", 6}, {"minecraft:rabbit_stew", 10}, {"minecraft:beetroot_soup", 6},
+        {"minecraft:suspicious_stew", 6}, {"minecraft:golden_apple", 4}, {"minecraft:enchanted_golden_apple", 4},
+        {"minecraft:chorus_fruit", 4}, {"minecraft:apple", 4}, {"minecraft:tropical_fish", 1},
+    };
+    const auto found = foods.find(name);
+    return found == foods.end() ? 0 : found->second;
+}
+
+std::pair<int, int> bestFoodSlot(const PlayerContext& player) {
+    int bestSlot = -1, bestNutrition = 0;
+    for (int slot = 0; slot < 9; ++slot) {
+        const auto stack = player.hotbar(slot);
+        if (stack.empty()) continue;
+        const int nutrition = foodNutrition(stack.name);
+        if (nutrition > bestNutrition) {
+            bestNutrition = nutrition;
+            bestSlot = slot;
+        }
+    }
+    return {bestSlot, bestNutrition};
+}
+
+std::string prettyBlockName(std::string_view name) {
+    if (name.starts_with("minecraft:")) name.remove_prefix(10);
+    std::string out;
+    bool capitalize = true;
+    for (char c : name) {
+        if (c == '_') {
+            out += ' ';
+            capitalize = true;
+            continue;
+        }
+        out += capitalize ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
+        capitalize = false;
+    }
+    return out.empty() ? std::string(name) : out;
+}
+
+Color oreDropColor(std::string_view name) {
+    struct Ore {
+        std::string_view needle;
+        Color color;
+    };
+    static constexpr Ore ores[] = {
+        {"diamond", {93, 236, 231}}, {"emerald", {23, 216, 80}}, {"gold", {255, 200, 60}},
+        {"iron", {216, 175, 147}}, {"copper", {200, 110, 70}}, {"lapis", {52, 92, 218}},
+        {"redstone", {255, 30, 30}}, {"coal", {140, 140, 140}}, {"ancient_debris", {180, 105, 85}},
+        {"netherite", {120, 90, 80}}, {"quartz", {235, 225, 215}},
+    };
+    for (const auto& ore : ores)
+        if (name.contains(ore.needle)) return ore.color;
+    return {255, 255, 255};
+}
+
+BOOL CALLBACK largestGameWindow(HWND hwnd, LPARAM param) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    wchar_t className[64]{};
+    GetClassNameW(hwnd, className, 64);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(hwnd) ||
+        std::wstring_view(className) == platform::LookingAtHud::kClassName)
+        return TRUE;
+    RECT rect{};
+    if (!GetClientRect(hwnd, &rect)) return TRUE;
+    const long long area = 1LL * (rect.right - rect.left) * (rect.bottom - rect.top);
+    auto* best = reinterpret_cast<std::pair<RECT, long long>*>(param);
+    if (area > 200 * 200 && area > best->second) {
+        POINT origin{rect.left, rect.top};
+        ClientToScreen(hwnd, &origin);
+        const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+        best->first = {origin.x, origin.y, origin.x + width, origin.y + height};
+        best->second = area;
+    }
+    return TRUE;
+}
+
+std::optional<RECT> gameClientRect() {
+    std::pair<RECT, long long> best{{0, 0, 0, 0}, 0};
+    EnumWindows(largestGameWindow, reinterpret_cast<LPARAM>(&best));
+    if (!best.second) return std::nullopt;
+    return best.first;
+}
+
+bool gameWindowForeground() {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- autoEat
+
+bool Bot::tickAutoEat() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    if (!player.valid()) {
+        eating_ = false;
+        return false;
+    }
+    if (eating_) {
+        if (!settings.autoEat || player.isCreative()) {
+            player.holdUseItem(false);
+            if (eatPrevSlot_ >= 0 && player.selectedSlot() == eatSlot_) player.selectSlot(eatPrevSlot_);
+            eating_ = false;
+            eatPrevSlot_ = eatSlot_ = -1;
+            return false;
+        }
+        if (player.containerOpen()) {
+            player.holdUseItem(false);
+            return true;  // paused while a screen is open
+        }
+        const bool slotEmpty = eatSlot_ < 0 || player.hotbar(eatSlot_).empty();
+        const bool full = player.foodLevel() >= 20;
+        const bool timedOut = ticks_ - eatStartedTick_ > 200;
+        if (full || timedOut || slotEmpty) {
+            if (!full && !timedOut && slotEmpty && player.foodLevel() < settings.autoEatBelow &&
+                !player.slotChangePending()) {
+                const auto [slot, nutrition] = bestFoodSlot(player);
+                if (slot >= 0 && nutrition > 0) {
+                    eatSlot_ = slot;
+                    player.selectSlot(slot);
+                    return true;
+                }
+            }
+            player.holdUseItem(false);
+            if (eatPrevSlot_ >= 0) player.selectSlot(eatPrevSlot_);
+            eating_ = false;
+            eatPrevSlot_ = eatSlot_ = -1;
+            return false;
+        }
+        if (!player.slotChangePending() && player.selectedSlot() == eatSlot_) player.holdUseItem(true);
+        return true;  // consume the tick: other processes wait while eating
+    }
+    if (!settings.autoEat || player.isCreative() || player.containerOpen() || player.inventoryMovePending() ||
+        player.slotChangePending())
+        return false;
+    if (player.foodLevel() >= settings.autoEatBelow) return false;
+    const auto [slot, nutrition] = bestFoodSlot(player);
+    if (slot < 0 || nutrition <= 0) return false;
+    eatPrevSlot_ = player.selectedSlot();
+    eatSlot_ = slot;
+    eating_ = true;
+    eatStartedTick_ = ticks_;
+    releaseControl();  // interrupt whatever the bot was doing while eating
+    player.selectSlot(slot);
+    logger::debug("autoEat: hunger {} below {}, eating {} from slot {}", player.foodLevel(), settings.autoEatBelow,
+                  player.hotbar(slot).name, slot);
+    return true;
+}
+
+// ---------------------------------------------------------- autoWaterClutch
+
+void Bot::resetClutch(bool restoreSlot) {
+    if (clutchPhase_ == ClutchPhase::Idle) return;
+    if (restoreSlot && clutchPrevSlot_ >= 0 && clutchBucketSlot_ >= 0 && player_.valid() &&
+        player_.selectedSlot() == clutchBucketSlot_)
+        player_.selectSlot(clutchPrevSlot_);
+    if (clutchLookDown_) manualLook_.reset();
+    clutchPhase_ = ClutchPhase::Idle;
+    clutchPrevSlot_ = -1;
+    clutchBucketSlot_ = -1;
+    clutchLandTick_ = 0;
+    clutchPeakY_ = 0;
+    clutchLookDown_ = false;
+}
+
+double Bot::clutchFallDistance() const {
+    if (clutchPhase_ == ClutchPhase::Idle) return 0;
+    return std::max(0.0, clutchPeakY_ - player_.position().y);
+}
+
+void Bot::tickWaterClutch() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    if (!player.valid()) {
+        resetClutch(false);
+        return;
+    }
+    const bool botBusy = input_.controlling() ||
+                         (baritone_ && baritone_->control().mostRecentInControl() != nullptr);
+    if (!settings.autoWaterClutch || player.isCreative() || platform::WorldTracker::get().dimension() == 1 ||
+        botBusy || eating_) {
+        resetClutch(true);
+        return;
+    }
+    const Vec3d pos = player.position();
+    const Vec3d vel = player.velocity();
+    const bool airborne = !player.onGround() && !player.isInWater() && !player.isGliding() && !player.isFlying();
+    if (clutchPhase_ == ClutchPhase::Idle) {
+        if (airborne && vel.y < -0.02) {
+            if (clutchPeakY_ < pos.y) clutchPeakY_ = pos.y;
+            clutchPeakY_ = std::max(clutchPeakY_, pos.y);
+            // Hold the bucket from the first tick of the fall.
+            if (clutchBucketSlot_ < 0) {
+                const int slot = inventory().findSlot("minecraft:water_bucket");
+                if (slot >= 0) {
+                    clutchPrevSlot_ = player.selectedSlot();
+                    clutchBucketSlot_ = slot;
+                    if (slot != clutchPrevSlot_) player.selectSlot(slot);
+                    clutchPhase_ = ClutchPhase::Falling;
+                    logger::debug("water clutch: bucket held (fall {:.1})", clutchPeakY_ - pos.y);
+                    return;
+                }
+            }
+        } else if (player.onGround() || player.isInWater()) {
+            clutchPeakY_ = pos.y;
+        }
+        return;
+    }
+    if (player.isGliding() || player.isFlying()) {
+        resetClutch(true);
+        return;
+    }
+    clutchPeakY_ = std::max(clutchPeakY_, pos.y);
+    const double fall = clutchPeakY_ - pos.y;
+    if (clutchPhase_ == ClutchPhase::Falling) {
+        if (!airborne) {  // landed without needing the clutch
+            resetClutch(true);
+            return;
+        }
+        if (fall >= settings.waterClutchMinFall) {
+            if (!clutchLookDown_) {
+                lookAt(player.rotation().yaw, 90.f);
+                clutchLookDown_ = true;
+            }
+            if (player.selectedSlot() == clutchBucketSlot_) player.useHeldItemWhenTargeting();
+            if (player.hotbar(clutchBucketSlot_).name == "minecraft:bucket") {
+                clutchPhase_ = ClutchPhase::Placed;
+                logger::debug("water clutch: water placed after falling {:.1} blocks", fall);
+            }
+        }
+        return;
+    }
+    // Placed: keep looking down until we land in the water, then scoop it back.
+    if (!settings.waterClutchPickup) {
+        if (player.isInWater()) resetClutch(true);
+        return;
+    }
+    if (player.isInWater()) {
+        if (!clutchLandTick_) clutchLandTick_ = ticks_;
+        const uint64_t delayTicks = static_cast<uint64_t>(std::max(0.0, settings.waterClutchPickupDelayTicks) * 20.0);
+        const std::string& held = player.hotbar(clutchBucketSlot_).name;
+        if (held == "minecraft:water_bucket" || ticks_ - clutchLandTick_ > 60) {
+            resetClutch(true);
+            return;
+        }
+        if (held == "minecraft:bucket" && player.selectedSlot() == clutchBucketSlot_ &&
+            ticks_ - clutchLandTick_ >= delayTicks && ticks_ % 3 == 0)
+            player.useHeldItem();
+        return;
+    }
+    if (player.onGround()) resetClutch(true);  // missed the water
+}
+
+// -------------------------------------------------------------- reset/diag
+
+void Bot::resetAutoFeatures() {
+    if (eating_) {
+        player_.holdUseItem(false);
+        if (eatPrevSlot_ >= 0 && player_.valid() && player_.selectedSlot() == eatSlot_)
+            player_.selectSlot(eatPrevSlot_);
+        eating_ = false;
+        eatPrevSlot_ = eatSlot_ = -1;
+    }
+    resetClutch(true);
+    lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
+}
+
+std::string Bot::autoDiagText() {
+    const auto& settings = Settings::get();
+    std::string out;
+    const auto tool = gamehooks::manualToolInfo();
+    out += std::format("Manual auto tool: {} (switch back {})\n", tool.enabled ? "on" : "off",
+                       settings.manualAutoToolSwitchBack ? "on" : "off");
+    if (tool.active)
+        out += std::format("  holding slot {} (was {}), target {}{}\n", tool.toolSlot, tool.originalSlot,
+                           tool.pos ? std::format("{}", *tool.pos) : std::string("-"),
+                           tool.userOverride ? " (you changed slot; leaving it alone)" : "");
+    else
+        out += "  not switching right now\n";
+    out += std::format("Auto eat: {} below {} (food {}{})\n", settings.autoEat ? "on" : "off", settings.autoEatBelow,
+                       player_.valid() ? player_.foodLevel() : -1,
+                       eating_ ? std::format(", eating from slot {}", eatSlot_) : "");
+    const bool nether = player_.valid() && platform::WorldTracker::get().dimension() == 1;
+    out += std::format("Water clutch: {} (min fall {}, pickup {}{})\n", settings.autoWaterClutch ? "on" : "off",
+                       settings.waterClutchMinFall, settings.waterClutchPickup ? "on" : "off",
+                       nether ? " -- inactive in the Nether" : "");
+    if (clutchPhase_ != ClutchPhase::Idle)
+        out += std::format("  fall so far {:.1} blocks, bucket slot {}, looking down {}\n", clutchFallDistance(),
+                           clutchBucketSlot_, clutchLookDown_ ? "yes" : "no");
+    else
+        out += "  not falling right now\n";
+    return out;
+}
+
+// ------------------------------------------------------------ lookingAtHud
+
+void Bot::tickLookingHud() {
+    const auto& settings = Settings::get();
+    auto* client = sdk::ClientInstance::get();
+    auto* localPlayer = client ? client->localPlayer() : nullptr;
+    std::optional<std::wstring> text;
+    std::optional<RECT> rect;
+    bool show = false;
+    if (settings.lookingAtHud && localPlayer && player_.valid() && client->cursorGrabbedFlag() &&
+        gameWindowForeground()) {
+        if (auto* level = player_.level()) {
+            const sdk::HitResult* hit = level->hitResult();
+            auto snapshot = platform::WorldTracker::get().snapshot();
+            if (mem::isReadable(hit, sizeof(sdk::HitResult)) && hit->type == 0 && snapshot) {
+                BlockStateInterface blocks(snapshot);
+                const auto& props = blocks.props(hit->block.x, hit->block.y, hit->block.z);
+                if (props.type != BlockType::Air && !props.name.empty()) {
+                    text = L"Block: " + std::wstring([&] {
+                               const std::string pretty = prettyBlockName(props.name);
+                               return std::wstring(pretty.begin(), pretty.end());
+                           }());
+                    show = true;
+                }
+            }
+        }
+        rect = gameClientRect();
+    }
+    lookingHud_.update(text.value_or(L""), rect.value_or(RECT{0, 0, 0, 0}), show && rect.has_value(),
+                       settings.lookingAtHudX, settings.lookingAtHudY, settings.lookingAtHudScale);
+}
+
+// ------------------------------------------------------------- render scans
+
+void Bot::refreshRenderScans() {
+    if (ticks_ - lastScanTick_ < 10) return;
+    lastScanTick_ = ticks_;
+    const auto& settings = Settings::get();
+    auto snapshot = platform::WorldTracker::get().snapshot();
+    dangerousBoxes_.clear();
+    highlightBoxes_.clear();
+    targetedBoxes_.clear();
+    if (!snapshot || !player_.valid() || !baritone_) return;
+
+    const Vec3d feet = player_.position();
+    BlockStateInterface blocks(snapshot);
+
+    // renderTargetedBlocks: what the active process is going for, closest first.
+    if (settings.renderTargetedBlocks) {
+        std::vector<BlockPos> all;
+        const auto add = [&](const std::vector<BlockPos>& positions) {
+            all.insert(all.end(), positions.begin(), positions.end());
+        };
+        if (baritone_->mine().isActive()) add(baritone_->mine().targets());
+        if (baritone_->getToBlock().isActive()) add(baritone_->getToBlock().targets());
+        if (baritone_->farm().isActive()) add(baritone_->farm().targets());
+        if (baritone_->trees().isActive()) add(baritone_->trees().targets());
+        std::ranges::sort(all, [](const BlockPos& a, const BlockPos& b) { return a < b; });
+        all.erase(std::unique(all.begin(), all.end()), all.end());
+        const auto distSq = [&](const BlockPos& p) {
+            const double dx = p.x + 0.5 - feet.x, dy = p.y + 0.5 - feet.y, dz = p.z + 0.5 - feet.z;
+            return dx * dx + dy * dy + dz * dz;
+        };
+        std::ranges::sort(all, [&](const BlockPos& a, const BlockPos& b) { return distSq(a) < distSq(b); });
+        const int limit = std::max(0, settings.targetedBlocksRenderLimit);
+        if (static_cast<int>(all.size()) > limit) all.resize(static_cast<std::size_t>(limit));
+        targetedBoxes_ = std::move(all);
+    }
+
+    const int cx = static_cast<int>(std::floor(feet.x)), cy = static_cast<int>(std::floor(feet.y)),
+              cz = static_cast<int>(std::floor(feet.z));
+
+    // renderDangerousBlocks
+    if (settings.renderDangerousBlocks) {
+        const int radius = std::clamp(settings.dangerousBlocksRadius, 0, 64);
+        const auto isWaterAt = [&](int x, int y, int z) { return blocks.props(x, y, z).fluid == Fluid::Water; };
+        for (int x = cx - radius; x <= cx + radius; ++x)
+            for (int y = cy - radius; y <= cy + radius; ++y)
+                for (int z = cz - radius; z <= cz + radius; ++z) {
+                    const auto& props = blocks.props(x, y, z);
+                    const std::string& name = props.name;
+                    std::optional<Color> tint;
+                    if (props.fluid == Fluid::Lava) {
+                        // Lava inside a lake: skip it so lakes show their surface and shores.
+                        const bool lake = isWaterAt(x + 1, y, z) || isWaterAt(x - 1, y, z) || isWaterAt(x, y, z + 1) ||
+                                          isWaterAt(x, y, z - 1) || isWaterAt(x, y + 1, z);
+                        if (!lake) tint = Color{255, 40, 40};
+                    } else if (props.type == BlockType::Fire || name.contains("campfire")) {
+                        tint = Color{255, 128, 0};
+                    } else if (props.type == BlockType::Magma || props.type == BlockType::PowderSnow ||
+                               props.type == BlockType::Cactus || props.type == BlockType::SweetBerryBush ||
+                               name == "minecraft:wither_rose" || name == "minecraft:pointed_dripstone") {
+                        tint = Color{255, 220, 0};
+                    }
+                    if (tint) dangerousBoxes_.push_back({{x, y, z}, *tint});
+                }
+        if (dangerousBoxes_.size() > 512) dangerousBoxes_.resize(512);
+    }
+
+    // #highlight
+    if (!settings.highlightBlocks.empty()) {
+        std::unordered_set<std::string> wanted;
+        for (const auto& name : settings.highlightBlocks) wanted.insert(BlockFilter::normalize(name));
+        const int radius = std::clamp(settings.highlightBlocksRadius, 0, 128);
+        const auto& registry = BlockRegistry::get();
+        const int minChunkX = (cx - radius) >> 4, maxChunkX = (cx + radius) >> 4;
+        const int minChunkZ = (cz - radius) >> 4, maxChunkZ = (cz + radius) >> 4;
+        for (int chunkX = minChunkX; chunkX <= maxChunkX; ++chunkX)
+            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; ++chunkZ) {
+                const auto chunk = snapshot->chunk(chunkX, chunkZ);
+                if (!chunk) continue;
+                for (int x = chunkX * 16; x < chunkX * 16 + 16; ++x) {
+                    if (std::abs(x - cx) > radius) continue;
+                    for (int z = chunkZ * 16; z < chunkZ * 16 + 16; ++z) {
+                        if (std::abs(z - cz) > radius) continue;
+                        for (int y = std::max(snapshot->minY(), cy - radius); y < std::min(snapshot->maxY(), cy + radius + 1);
+                             ++y) {
+                            const auto& props = registry.props(chunk->get(x & 15, y, z & 15));
+                            if (props.type == BlockType::Air || !wanted.contains(props.name)) continue;
+                            highlightBoxes_.push_back({{x, y, z}, oreDropColor(props.name)});
+                        }
+                    }
+                }
+            }
+        const auto distSq = [&](const platform::PathRenderer::Frame::ColoredBox& box) {
+            const double dx = box.pos.x + 0.5 - feet.x, dy = box.pos.y + 0.5 - feet.y, dz = box.pos.z + 0.5 - feet.z;
+            return dx * dx + dy * dy + dz * dz;
+        };
+        std::ranges::sort(highlightBoxes_, [&](const auto& a, const auto& b) { return distSq(a) < distSq(b); });
+        if (highlightBoxes_.size() > 384) highlightBoxes_.resize(384);
+    }
+}
+
+// ------------------------------------------------------------------- gather
+
+void Bot::startGather(bool remaining, std::vector<std::string> chests) {
+    if (schematicLoading()) throw std::invalid_argument("Wait for the schematic to finish loading");
+    if (!player_.valid() || !schematics_.loaded()) throw std::invalid_argument("Enter a world and load a schematic first");
+    if (!gather_)
+        throw std::invalid_argument("Gather is unavailable (bot not started)");
+    for (const auto& chest : chests)
+        if (!baritone_->storage().locations().contains(chest))
+            throw std::invalid_argument("Unknown registered chest: " + chest + " (register it with #storage add)");
+    gatherPendingChests_ = chests;
+    if (remaining) {
+        gatherAfterSurvey_ = true;
+        startSchematicSurvey(true);
+        chat::info("#gather remaining: counting what the placement still misses; gathering starts when the count finishes");
+        return;
+    }
+    std::map<std::string, int> materials;
+    for (const auto& [item, count] : schematics_.materials().blocks)
+        materials[item] = static_cast<int>(std::min<uint64_t>(count, 1000000));
+    gather_->start(std::move(materials), std::move(chests), recipeBook_);
+}
+
+void Bot::tickGather() {
+    if (gather_ && gather_->active()) gather_->tick();
+}
+
+std::string Bot::gatherListStatus() {
+    if (gather_ && !gather_->materials().empty()) return gather_->statusMaterials();
+    if (!schematics_.loaded()) return {};
+    if (gatherListRevision_ != schematics_.revision()) {
+        gatherListRevision_ = schematics_.revision();
+        gatherListCache_.clear();
+        for (const auto& [item, count] : schematics_.materials().blocks)
+            gatherListCache_.push_back({item, static_cast<int>(std::min<uint64_t>(count, 1000000))});
+    }
+    const auto& excluded = Settings::get().gatherExclude;
+    std::string out;
+    for (const auto& [item, needed] : gatherListCache_) {
+        if (!out.empty()) out += ';';
+        const int have = player_.valid() ? std::min(needed, player_.countItem(item)) : 0;
+        const char* state = !baritone::GatherProcess::mineBlocksFor(item).empty()
+                                ? "GATHERING"
+                                : baritone::GatherProcess::isCraftable(item, recipeBook_) ? "NEEDSCRAFT" : "CANTCRAFT";
+        out += std::format("{}:{}/{}:{}:{}", item, have, needed, state,
+                           std::ranges::find(excluded, BlockFilter::normalize(item)) != excluded.end() ? 1 : 0);
+    }
+    return out;
+}

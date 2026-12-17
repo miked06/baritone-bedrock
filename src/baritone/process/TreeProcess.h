@@ -13,6 +13,8 @@ class TreeProcess : public Process {
 public:
     using Process::Process;
     void start(Selection selection, int count);
+    // Logs of the tree #trees is currently felling (renderTargetedBlocks).
+    std::vector<BlockPos> targets() const { return plan_ ? plan_->logs : std::vector<BlockPos>{}; }
     bool isActive() override { return active_; }
     void onLostControl() override { active_=false; plan_.reset(); }
     std::optional<PathingCommand> onTick(bool failed, bool safe) override;

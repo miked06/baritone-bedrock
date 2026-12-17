@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from import_recipes import import_directory, jsonc, parse_recipe, DEFAULT_TAGS
+from import_recipes import import_directory, import_packed, jsonc, parse_recipe, read_brarchive, DEFAULT_TAGS
+import struct
 
 
 def shaped(output="iron_pickaxe"):
@@ -61,6 +62,68 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(report["selected_recipes"]["minecraft:iron_pickaxe"], "b.json")
             self.assertEqual(len(report["skipped"]), 1)
             self.assertEqual(len(report["alternative_recipes"]), 1)
+
+
+def write_brarchive(path, entries):
+    """Build a minimal packed archive with the game's 256-byte directory records."""
+    payload = b""
+    records = []
+    for name, content in entries:
+        records.append((name, len(payload), len(content)))
+        payload += content
+    out = bytearray(b"\x7d\x27\x25\xb1\xa0\x52\x70\x26" + struct.pack("<II", len(records), 1))
+    for name, offset, size in records:
+        record = bytearray(256)
+        record[0] = len(name)
+        record[1:1 + len(name)] = name.encode()
+        struct.pack_into("<II", record, 248, offset, size)
+        out += record
+    out += payload
+    path.write_bytes(bytes(out))
+
+
+class PackedImportTests(unittest.TestCase):
+    def test_legacy_variant_data_and_group(self):
+        doc = {"format_version": "1.12", "minecraft:recipe_shaped": {
+            "description": {"identifier": "minecraft:acacia_planks"}, "tags": ["crafting_table"],
+            "group": "planks", "pattern": ["#"],
+            "key": {"#": {"item": "minecraft:log2", "data": 0}},
+            "result": {"item": "minecraft:planks", "data": 4, "count": 4}}}
+        output, count, groups, _, _ = parse_recipe(doc, DEFAULT_TAGS)
+        self.assertEqual((output, count), ("minecraft:acacia_planks", 4))
+        self.assertEqual(groups, [(1, ("minecraft:acacia_log",))])
+
+    def test_bare_legacy_planks_means_any_planks(self):
+        doc = {"minecraft:recipe_shaped": {
+            "tags": ["crafting_table"], "pattern": ["A", "A"],
+            "key": {"A": {"item": "minecraft:planks"}}, "result": {"item": "stick", "count": 4}}}
+        _, _, groups, _, _ = parse_recipe(doc, DEFAULT_TAGS)
+        self.assertEqual(len(groups[0][1]), 12)
+
+    def test_brarchive_roundtrip_and_layer_override(self):
+        stick = json.dumps({"minecraft:recipe_shaped": {
+            "tags": ["crafting_table"], "pattern": ["A", "A"],
+            "key": {"A": {"item": "minecraft:planks", "data": 0}}, "result": {"item": "stick", "count": 4}}}).encode()
+        newer_stick = json.dumps({"minecraft:recipe_shaped": {
+            "tags": ["crafting_table"], "pattern": ["A", "A"],
+            "key": {"A": {"item": "minecraft:planks", "data": 1}}, "result": {"item": "stick", "count": 2}}}).encode()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = root / "vanilla" / "__brarchive"
+            base.mkdir(parents=True)
+            write_brarchive(base / "recipes.brarchive", [("stick.json", stick)])
+            layer = root / "vanilla_1.26.71" / "__brarchive"
+            layer.mkdir(parents=True)
+            write_brarchive(layer / "recipes.brarchive", [("stick.json", newer_stick)])
+            entries = read_brarchive(base / "recipes.brarchive")
+            self.assertEqual(entries["stick.json"], stick)
+            catalog, report = import_packed(root)
+            self.assertEqual(report["layers"], ["vanilla", "vanilla_1.26.71"])
+            # The newest layer wins: 2 sticks from spruce planks.
+            self.assertIn('"minecraft:stick" 2 1 2 1 "minecraft:spruce_planks"', catalog)
+            # A bare .brarchive file imports directly too.
+            catalog2, _ = import_packed(base / "recipes.brarchive")
+            self.assertIn('"minecraft:oak_planks"', catalog2)
 
 
 if __name__ == "__main__":

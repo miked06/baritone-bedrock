@@ -5,13 +5,13 @@
 #include "baritone/cache/WorldScanner.h"
 
 namespace baritone {
-void SchematicSurvey::start(SchematicPtr schematic, BlockPos origin, uint64_t revision) {
+void SchematicSurvey::start(SchematicPtr schematic, BlockPos origin, uint64_t revision, bool full) {
     if (!schematic) throw std::invalid_argument("No schematic loaded");
     auto size = schematic->size();
     const auto volume = schematicVolume(size);
     for (auto [p, n] : {std::pair{origin.x, size.x}, {origin.y, size.y}, {origin.z, size.z}})
         if (int64_t(p) + n - 1 > INT32_MAX) throw std::invalid_argument("Placement coordinates overflow");
-    clear(); source_ = std::move(schematic); origin_ = origin; revision_ = revision; volume_ = volume;
+    clear(); source_ = std::move(schematic); origin_ = origin; revision_ = revision; volume_ = volume; full_ = full;
 }
 void SchematicSurvey::need(const DesiredBlock& desired, BlockPos local) {
     auto state = [&](std::string_view key) -> std::string_view {
@@ -67,12 +67,20 @@ bool SchematicSurvey::step(const WorldSnapshot& world, std::size_t budget) {
         const auto desired = source_->desired(x, y, z, current);
         if (desired.kind == DesiredBlock::Kind::Any) { ++result_.ignored; continue; }
         SchematicWorkspace::Difference difference;
-        if (!loaded) { ++result_.unknown; difference = SchematicWorkspace::Difference::Unloaded; }
-        else if (desired.kind == DesiredBlock::Kind::Air) {
+        if (!loaded) {
+            ++result_.unknown;
+            difference = SchematicWorkspace::Difference::Unloaded;
+            // Full surveys count the whole placement even where chunks are not loaded.
+            if (full_ && desired.kind == DesiredBlock::Kind::Block) need(desired, {x, y, z});
+        } else if (desired.kind == DesiredBlock::Kind::Air) {
             if (current.type == BlockType::Air) { ++result_.matching; continue; }
-            ++result_.extra; difference = SchematicWorkspace::Difference::Remove;
-        } else if (blockMatches(desired, current, false)) { ++result_.matching; continue; }
-        else {
+            ++result_.extra;
+            difference = SchematicWorkspace::Difference::Remove;
+        } else if (blockMatches(desired, current, false)) {
+            ++result_.matching;
+            if (full_) { need(desired, {x, y, z}); continue; }
+            continue;
+        } else {
             if (current.type == BlockType::Air || current.replaceable) { ++result_.missing; difference = SchematicWorkspace::Difference::Missing; }
             else { ++result_.wrong; difference = SchematicWorkspace::Difference::Wrong; }
             need(desired, {x, y, z});

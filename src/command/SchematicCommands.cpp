@@ -126,6 +126,11 @@ void registerSchematicCommands(CommandManager& manager, Bot& bot) {
             if (args.size() != 1) throw CommandError("Usage: #schematic build");
             startBuild(bot); return;
         }
+        if (action == "survey") {
+            if (args.size() > 2 || (args.size() == 2 && lower(args[1]) != "full")) throw CommandError("Usage: #schematic survey [full]");
+            bot.startSchematicSurvey(true, args.size() == 2);
+            return;
+        }
         if (action == "verify" || action == "requirements") {
             if (args.size() == 2 && args[1] == "status") {
                 const auto& survey = bot.schematicSurvey();
@@ -136,8 +141,9 @@ void registerSchematicCommands(CommandManager& manager, Bot& bot) {
                 chat::info(std::format("Comparison: {}/{} positions, {}", survey.scanned(), survey.volume(), survey.active() ? "running" : survey.ready() ? "complete" : "not started"));
                 return;
             }
-            if (args.size() != 1) throw CommandError("Usage: #schematic verify|requirements [status]");
-            bot.startSchematicSurvey(action == "requirements"); return;
+            if (args.size() != 1 && !(args.size() == 2 && lower(args[1]) == "full"))
+                throw CommandError("Usage: #schematic verify|requirements [status|full]");
+            bot.startSchematicSurvey(action == "requirements", args.size() == 2); return;
         }
         if (action == "issues") {
             if (args.size() > 3) throw CommandError("Usage: #schematic issues [missing|wrong|extra|unknown] [page]");
@@ -226,13 +232,13 @@ void registerSchematicCommands(CommandManager& manager, Bot& bot) {
         throw CommandError("Actions: list, load, info, move, rotate, mirror, layer, preview, materials, verify, issues, build, clear");
     };
     manager.add({{"schematic", "schem", "blueprint"},
-        "schematic <list|load <file> [x y z]|info|move <x y z|here>|rotate <degrees>|mirror <none|x|z>|layer <all|y|yMin yMax>|preview <on|off>|materials [page]|verify|issues [missing|wrong|extra|unknown] [page]|build|clear>",
+        "schematic <list|load <file> [x y z]|info|move <x y z|here>|rotate <degrees>|mirror <none|x|z>|layer <all|y|yMin yMax>|preview <on|off>|materials [page]|verify|survey [full]|issues [missing|wrong|extra|unknown] [page]|build|clear>",
         "Load and preview a schematic, adjust its placement, then build it", run});
     auto bridge = [run, &bot](const Args& args) {
         if (args.empty() || (args.size() == 1 && args.front() == "1")) { startBuild(bot); return; }
         const auto action = lower(args[0]);
         static const std::vector<std::string> actions{"list", "load", "info", "move", "rotate", "mirror", "layer", "preview",
-            "materials", "verify", "requirements", "issues", "repair", "build", "clear", "unload"};
+            "materials", "verify", "survey", "requirements", "issues", "repair", "build", "clear", "unload"};
         if (std::ranges::find(actions, action) != actions.end()) { run(args); return; }
         Args load{"load"}; load.insert(load.end(), args.begin(), args.end()); run(load);
     };
