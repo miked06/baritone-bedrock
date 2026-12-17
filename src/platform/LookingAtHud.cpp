@@ -180,9 +180,9 @@ void LookingAtHud::redraw() {
         const int y = pad / 2 + static_cast<int>(i) * lineHeight;
         TextOutW(dib.dc, pad, y, hudLines[i].c_str(), static_cast<int>(hudLines[i].size()));
     }
-    SelectObject(dib.dc, oldFont2);
-    SelectObject(dib.dc, oldBitmap);
-
+    // The DIB must stay selected during UpdateLayeredWindow: that call copies
+    // from the bitmap currently selected in the source DC. Deselecting first
+    // would leave the layered window at the DC's default 1x1 size.
     for (int i = 0; i < width * height; ++i) {
         uint8_t* pixel = dib.bits + i * 4;  // BGRA
         const uint8_t luminance = std::max({pixel[0], pixel[1], pixel[2]});
@@ -194,6 +194,8 @@ void LookingAtHud::redraw() {
     POINT src{0, 0};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(hwnd_, screenDc, &dst, &size, dib.dc, &src, 0, &blend, ULW_ALPHA);
+    SelectObject(dib.dc, oldFont2);
+    SelectObject(dib.dc, oldBitmap);
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     ReleaseDC(nullptr, screenDc);
 }

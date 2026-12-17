@@ -2,6 +2,12 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.14.1
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fix on top of 1.14.0, confirmed in game:
+
+- The looking-at/HUD overlay stayed 1×1 and invisible: `redraw()` deselected the DIB section before `UpdateLayeredWindow`, so the layered window copied the DC's default 1×1 bitmap. The DIB now stays selected during the call. Verified in game injected on 1.26.7101.0: the overlay window resizes to the text and the block name and HUD widgets (position, FPS, dimension, health/food) render above the game's coordinates.
+
 ## 1.14.0
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. New automation and rendering features, chosen from a gap analysis against Baritone (Java), other Bedrock clients and Bedrock bot frameworks. Built and unit-tested (189 offline tests + importer/command-list checks); the fishing bite detection and the enchant/trade container layouts are not yet confirmed in game (both fail with a slot listing if the layout is unrecognized).
