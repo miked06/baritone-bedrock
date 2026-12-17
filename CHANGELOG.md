@@ -2,6 +2,13 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.13.1
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fixes on top of 1.13.0:
+
+- The water bucket clutch falls back to its own ray trace when the game's pick is not a readable block (the 26.71 hit-result move), instead of never clicking.
+- `tools/import_recipes.py` also maps the remaining legacy variant families measured from the packed recipes: Bedrock dye aux values 0..19 (including the modern 16..19 aliases), stone, sand, sandstone and stonebrick variants, the sixteen-color families (wool, carpet, concrete powder, stained glass/panes, stained hardened clay/terracotta) and the log axis bits. 342 recipes now import from the current pack.
+
 ## 1.13.0
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. This replaces support for package `1.26.7003.0` (the 1.11.2, 1.12.0 and 1.13.0 changes are combined into this single build). Built and unit-tested (188 offline tests pass, plus the recipe-importer and command-list checks); in-game verification of the water clutch, manual auto tool, block-name HUD, highlights and gather crafting is still pending.

@@ -41,7 +41,28 @@ LEGACY_VARIANTS = {
     "stripped_wood": ["stripped_oak_wood", "stripped_spruce_wood", "stripped_birch_wood", "stripped_jungle_wood"],
     "stripped_wood2": ["stripped_acacia_wood", "stripped_dark_oak_wood"],
     "boat": ["oak_boat", "spruce_boat", "birch_boat", "jungle_boat", "acacia_boat", "dark_oak_boat"],
+    "stone": ["stone", "granite", "polished_granite", "diorite", "polished_diorite", "andesite", "polished_andesite"],
+    "sand": ["sand", "red_sand"],
+    "sandstone": ["sandstone", "chiseled_sandstone", "cut_sandstone"],
+    "stonebrick": ["stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "chiseled_stone_bricks"],
+    "prismarine": ["prismarine", "dark_prismarine", "prismarine_bricks"],
+    # Bedrock dye aux values, measured from the packed recipes themselves:
+    # 0..15 are the original damage values, 16..19 the later component aliases
+    # for black, brown, blue and white.
+    "dye": ["black_dye", "red_dye", "green_dye", "brown_dye", "blue_dye", "purple_dye", "cyan_dye",
+            "light_gray_dye", "gray_dye", "pink_dye", "lime_dye", "yellow_dye", "light_blue_dye",
+            "magenta_dye", "orange_dye", "white_dye", "black_dye", "brown_dye", "blue_dye", "white_dye"],
 }
+# Legacy block aux values for the sixteen dye colors, in Bedrock order
+# (white wool is data 0, black stained clay is data 15).
+COLOR_AUX_ORDER = ("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+                   "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black")
+for _family, _suffix in (("wool", "wool"), ("carpet", "carpet"), ("concrete_powder", "concrete_powder"),
+                         ("stained_hardened_clay", "terracotta"), ("stained_glass", "stained_glass"),
+                         ("stained_glass_pane", "stained_glass_pane")):
+    LEGACY_VARIANTS[_family] = [f"{color}_{_suffix}" for color in COLOR_AUX_ORDER]
+# Legacy ids that simply changed name (no variant dimension).
+LEGACY_ALIASES = {"hardened_clay": "minecraft:terracotta"}
 # Bare legacy ids (no data) meant "any of the family", like today's tags.
 LEGACY_FAMILIES = {
     "planks": tuple(f"minecraft:{wood}_planks" for wood in WOODS),
@@ -69,10 +90,22 @@ def resolve_legacy(item, data):
     """Modern item name(s) for a legacy id, with or without a variant number."""
     short = legacy_short(item)
     if data is not None:
+        if data == 0 and short in LEGACY_ALIASES:
+            return (LEGACY_ALIASES[short],)
         variants = LEGACY_VARIANTS.get(short)
-        if variants is None or not 0 <= data < len(variants):
+        if variants is None:
+            raise ValueError(f"Unsupported legacy variant: {item} data {data}")
+        # Log-like families encode the axis in the upper bits (data 12 is the
+        # spruce log rotated), so only the low bits pick the wood type.
+        if short in ("log", "wood", "stripped_log", "stripped_wood") and len(variants) == 4:
+            return (f"minecraft:{variants[data & 3]}",)
+        if short in ("log2", "wood2", "stripped_log2", "stripped_wood2") and len(variants) == 2:
+            return (f"minecraft:{variants[data & 1]}",)
+        if not 0 <= data < len(variants):
             raise ValueError(f"Unsupported legacy variant: {item} data {data}")
         return (f"minecraft:{variants[data]}",)
+    if short in LEGACY_ALIASES:
+        return (LEGACY_ALIASES[short],)
     if short in LEGACY_FAMILIES:
         return LEGACY_FAMILIES[short]
     return (identifier(item),)
@@ -82,8 +115,8 @@ def variant_number(spec):
     data = spec.get("data")
     if data is None:
         return None
-    if type(data) is not int or not 0 <= data <= 15:
-        raise ValueError("Variant data must be an integer 0..15")
+    if type(data) is not int or not 0 <= data <= 31:
+        raise ValueError("Variant data must be an integer 0..31")
     return data
 
 

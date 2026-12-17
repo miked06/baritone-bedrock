@@ -100,6 +100,23 @@ class PackedImportTests(unittest.TestCase):
         _, _, groups, _, _ = parse_recipe(doc, DEFAULT_TAGS)
         self.assertEqual(len(groups[0][1]), 12)
 
+    def test_dye_stone_and_colored_family_variants(self):
+        # dye aux 18 is the modern blue alias; 7 is legacy light gray.
+        doc = {"minecraft:recipe_shapeless": {
+            "tags": ["crafting_table"],
+            "ingredients": [{"item": "minecraft:dye", "data": 18}, {"item": "minecraft:dye", "data": 7}],
+            "result": {"item": "minecraft:wool", "data": 11}}}
+        output, _, groups, _, _ = parse_recipe(doc, DEFAULT_TAGS)
+        self.assertEqual(output, "minecraft:blue_wool")
+        self.assertEqual(groups, [(1, ("minecraft:blue_dye",)), (1, ("minecraft:light_gray_dye",))])
+        doc2 = {"minecraft:recipe_shaped": {
+            "tags": ["crafting_table"], "pattern": ["#"],
+            "key": {"#": {"item": "minecraft:stone", "data": 5}},
+            "result": {"item": "minecraft:stained_hardened_clay", "data": 15}}}
+        output2, _, groups2, _, _ = parse_recipe(doc2, DEFAULT_TAGS)
+        self.assertEqual(output2, "minecraft:black_terracotta")
+        self.assertEqual(groups2, [(1, ("minecraft:andesite",))])
+
     def test_brarchive_roundtrip_and_layer_override(self):
         stick = json.dumps({"minecraft:recipe_shaped": {
             "tags": ["crafting_table"], "pattern": ["A", "A"],

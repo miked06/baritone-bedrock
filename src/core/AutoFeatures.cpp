@@ -11,6 +11,7 @@
 
 #include "baritone/Settings.h"
 #include "baritone/cache/WorldScanner.h"
+#include "baritone/utils/RayTrace.h"
 #include "baritone/world/BlockStateInterface.h"
 #include "core/Chat.h"
 #include "core/Log.h"
@@ -259,7 +260,27 @@ void Bot::tickWaterClutch() {
                 lookAt(player.rotation().yaw, 90.f);
                 clutchLookDown_ = true;
             }
-            if (player.selectedSlot() == clutchBucketSlot_) player.useHeldItemWhenTargeting();
+            if (player.selectedSlot() == clutchBucketSlot_) {
+                player.useHeldItemWhenTargeting();
+                // Fallback to our own ray trace when the game's pick is not a
+                // readable block (26.71 moved the hit result; the clutch must
+                // not depend on it alone).
+                if (player.hotbar(clutchBucketSlot_).name == "minecraft:water_bucket") {
+                    bool gamePickBlock = false;
+                    if (auto* level = player.level()) {
+                        const sdk::HitResult* hit = level->hitResult();
+                        gamePickBlock = mem::isReadable(hit, sizeof(sdk::HitResult)) && hit->type == 0;
+                    }
+                    if (!gamePickBlock) {
+                        if (auto snapshot = platform::WorldTracker::get().snapshot()) {
+                            BlockStateInterface blocks(snapshot);
+                            const Rotation down{player.rotation().yaw, 90.f};
+                            if (rayTrace(blocks, player.eyePosition(), down, player.blockReachDistance()))
+                                player.useHeldItem();
+                        }
+                    }
+                }
+            }
             if (player.hotbar(clutchBucketSlot_).name == "minecraft:bucket") {
                 clutchPhase_ = ClutchPhase::Placed;
                 logger::debug("water clutch: water placed after falling {:.1} blocks", fall);
