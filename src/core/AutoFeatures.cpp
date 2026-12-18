@@ -521,47 +521,75 @@ void Bot::refreshRenderScans() {
         if (highlightBoxes_.size() > 384) highlightBoxes_.resize(384);
     }
 
-    // renderEntities: boxes around nearby entities (items tiny, players cyan,
-    // hostiles red, everything else green).
-    if (settings.renderEntities) {
-        static constexpr const char* hostileParts[] = {
-            "zombie", "skeleton", "spider", "creeper", "enderman", "blaze", "ghast", "witch", "piglin",
-            "drowned", "husk", "stray", "phantom", "warden", "silverfish", "endmite", "guardian", "wither",
-            "ravager", "pillager", "vindicator", "evoker", "vex", "bogged", "breeze", "hoglin", "zoglin"};
-        const int radius = std::clamp(settings.entitiesRenderRadius, 0, 256);
-        struct Candidate {
-            platform::PathRenderer::Frame::EntityBox box;
-            double distance = 0;
-        };
-        std::vector<Candidate> candidates;
-        for (const auto& entity : player_.entities()) {
-            const double distance = (entity.position - feet).lengthSq();
-            if (distance > static_cast<double>(radius) * radius) continue;
-            double width = 0.8, height = 1.8;
-            Color tint{80, 255, 120};
-            if (entity.isItem) {
-                width = height = 0.4;
-                tint = {255, 220, 0};
-            } else if (entity.isPlayer) {
-                tint = {0, 220, 255};
-            } else {
-                for (const char* part : hostileParts)
-                    if (entity.type.find(part) != std::string::npos) { tint = {255, 60, 60}; break; }
+    // Entity outlines. With renderEntities off (the default) only the entities
+    // an active process is about are boxed: the animals of #animals, the
+    // targets of #follow, and the fishing bobber while #fish runs. With
+    // renderEntities on, every nearby entity is boxed (items tiny and yellow,
+    // players cyan, hostiles red, everything else green).
+    {
+        const bool globalEntities = settings.renderEntities;
+        const bool animalsActive = baritone_->animals().isActive();
+        const bool followActive = baritone_->follow().isActive();
+        const bool fishingActive = baritone_->fishing().isActive();
+        if (globalEntities || animalsActive || followActive || fishingActive) {
+            static constexpr const char* hostileParts[] = {
+                "zombie", "skeleton", "spider", "creeper", "enderman", "blaze", "ghast", "witch", "piglin",
+                "drowned", "husk", "stray", "phantom", "warden", "silverfish", "endmite", "guardian", "wither",
+                "ravager", "pillager", "vindicator", "evoker", "vex", "bogged", "breeze", "hoglin", "zoglin"};
+            const int radius = std::clamp(settings.entitiesRenderRadius, 0, 256);
+            std::unordered_set<uint64_t> followingIds;
+            if (followActive)
+                for (const auto& followed : baritone_->follow().following()) followingIds.insert(followed.id);
+            std::string speciesToken = baritone_->animals().species();
+            if (speciesToken.starts_with("minecraft:")) speciesToken.erase(0, 10);
+            struct Candidate {
+                platform::PathRenderer::Frame::EntityBox box;
+                double distance = 0;
+            };
+            std::vector<Candidate> candidates;
+            for (const auto& entity : player_.entities()) {
+                const double distance = (entity.position - feet).lengthSq();
+                if (distance > static_cast<double>(radius) * radius) continue;
+                double width = 0.8, height = 1.8;
+                Color tint{80, 255, 120};
                 if (entity.type.contains("enderman") || entity.type.contains("warden")) height = 2.9;
                 else if (entity.type.contains("spider")) { width = 1.4; height = 0.9; }
                 else if (entity.type.contains("ghast")) { width = height = 4.0; }
                 else if (entity.type.contains("phantom")) { width = 2.0; height = 0.9; }
                 else if (entity.type.contains("ravager")) { width = 1.8; height = 2.2; }
                 else if (entity.type.contains("slime") || entity.type.contains("magma_cube")) { width = height = 0.8; }
+                if (globalEntities) {
+                    if (entity.isItem) {
+                        width = height = 0.4;
+                        tint = {255, 220, 0};
+                    } else if (entity.isPlayer) {
+                        tint = {0, 220, 255};
+                    } else if (!entity.isItem && !entity.isPlayer) {
+                        for (const char* part : hostileParts)
+                            if (entity.type.find(part) != std::string::npos) { tint = {255, 60, 60}; break; }
+                    }
+                } else if (fishingActive && (entity.type == "minecraft:fishing_hook" ||
+                                             (baritone_->fishing().bobberId() != 0 &&
+                                              entity.id == baritone_->fishing().bobberId()))) {
+                    width = height = 0.35;
+                    tint = {255, 220, 0};
+                } else if (followActive && followingIds.contains(entity.id)) {
+                    tint = {0, 220, 255};
+                } else if (animalsActive && !speciesToken.empty() &&
+                           (entity.type == baritone_->animals().species() || entity.type.find(speciesToken) != std::string::npos)) {
+                    tint = {80, 255, 120};
+                } else {
+                    continue;
+                }
+                const Vec3d& pos = entity.position;
+                candidates.push_back({{{pos.x - width / 2, pos.y, pos.z - width / 2},
+                                       {pos.x + width / 2, pos.y + height, pos.z + width / 2}, tint},
+                                      distance});
             }
-            const Vec3d& pos = entity.position;
-            candidates.push_back({{{pos.x - width / 2, pos.y, pos.z - width / 2},
-                                   {pos.x + width / 2, pos.y + height, pos.z + width / 2}, tint},
-                                  distance});
+            std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+            if (candidates.size() > 128) candidates.resize(128);
+            for (auto& candidate : candidates) entityBoxes_.push_back(candidate.box);
         }
-        std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
-        if (candidates.size() > 128) candidates.resize(128);
-        for (auto& candidate : candidates) entityBoxes_.push_back(candidate.box);
     }
 
     // renderSpawnableBlocks: underground cells a mob could spawn in (air over

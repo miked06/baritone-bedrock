@@ -234,10 +234,30 @@ public:
         auto* c = tryGet<ActorDefinitionIdentifierComponent>();
         if (!c) return {};
         const auto& id = c->identifier;  // fullName is "minecraft:zombie<initEvent>"
-        if (id.nameSpace.size() > 128 || id.identifier.empty() || id.identifier.size() > 128 ||
-            (!id.nameSpace.empty() && !mem::isReadable(id.nameSpace.data(), id.nameSpace.size())) ||
-            !mem::isReadable(id.identifier.data(), id.identifier.size())) return {};
-        return (id.nameSpace.empty() ? "minecraft" : id.nameSpace) + ":" + id.identifier;
+        const bool primaryValid = id.nameSpace.size() <= 128 && !id.identifier.empty() && id.identifier.size() <= 128 &&
+                                  (id.nameSpace.empty() || mem::isReadable(id.nameSpace.data(), id.nameSpace.size())) &&
+                                  mem::isReadable(id.identifier.data(), id.identifier.size());
+        if (primaryValid)
+            return (id.nameSpace.empty() ? "minecraft" : id.nameSpace) + ":" + id.identifier;
+        // 26.71 fallback: the separate namespace/identifier strings read empty
+        // for most actors, while fullName / the canonical name still hold the
+        // namespaced identifier. Validate strictly before trusting either.
+        const auto usable = [](const std::string& value) {
+            if (value.empty() || value.size() > 128 || !mem::isReadable(value.data(), value.size())) return false;
+            const auto colon = value.find(':');
+            if (colon == std::string::npos || colon == 0 || colon > 32) return false;
+            for (char ch : value) {
+                const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == ':' || ch == '<' || ch == '>';
+                if (!ok) return false;
+            }
+            return true;
+        };
+        for (const std::string* candidate : {&id.fullName, &id.canonicalName.str}) {
+            if (!usable(*candidate)) continue;
+            std::string value = candidate->substr(0, candidate->find('<'));
+            if (usable(value)) return value;
+        }
+        return {};
     }
 
     // Eye position for players; feet = aabb min y.

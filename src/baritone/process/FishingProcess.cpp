@@ -33,11 +33,15 @@ void FishingProcess::start() {
     rodSlot_ = -1;
     haveWater_ = false;
     hookSeen_ = false;
+    failedCasts_ = 0;
+    bobberId_ = 0;
+    reelTargetId_ = 0;
+    bobberFoundTicks_ = bobberGoneTicks_ = 0;
     next(Phase::Spot);
 }
 
 std::string FishingProcess::displayName() const {
-    static constexpr const char* names[] = {"finding water", "casting", "waiting for a bite", "reeling in", "picking up the catch"};
+    static constexpr const char* names[] = {"finding water", "casting", "waiting for a bite", "reeling in"};
     return std::format("Fishing ({})", names[static_cast<int>(phase_)]);
 }
 
@@ -97,7 +101,7 @@ std::optional<PathingCommand> FishingProcess::onTick(bool failed, bool safe) {
         const Rotation current = player.rotation();
         const double yawDiff = std::fabs(Rotation::normalizeYaw(desired.yaw - current.yaw));
         const double pitchDiff = std::fabs(desired.pitch - current.pitch);
-        return yawDiff < 8.0 && pitchDiff < 8.0;
+        return yawDiff < 12.0 && pitchDiff < 12.0;
     };
 
     if (phase_ == Phase::Spot) {
@@ -133,10 +137,19 @@ std::optional<PathingCommand> FishingProcess::onTick(bool failed, bool safe) {
     if (phase_ == Phase::Cast) {
         if (player.hotbar(player.selectedSlot()).name != "minecraft:fishing_rod")
             return fail("The fishing rod is no longer held");
-        if (aimAtWater()) {
-            controls.setInput(Input::ClickRight, true);
+        if (player.slotChangePending()) return pause;  // server must know the rod slot first
+        if (aimAtWater() || phaseTicks_ > 60) {
+            // Direct right click through the mouse queue: casting works looking
+            // at water/air, which the ClickRight input path cannot do (it needs
+            // a solid targeted block, and liquids are not targetable).
+            // Remember the entities present now: the bobber is the new one that
+            // appears at the target water (its type string is unreliable).
+            entitiesBeforeCast_.clear();
+            for (const auto& entity : player.entities()) entitiesBeforeCast_.insert(entity.id);
+            bobberId_ = 0;
+            bobberFoundTicks_ = bobberGoneTicks_ = bobberBelowTicks_ = 0;
+            player.useHeldItem();
             hookSeen_ = false;
-            hookMinY_ = 1e9f;
             next(Phase::Wait);
         }
         return pause;
@@ -144,70 +157,113 @@ std::optional<PathingCommand> FishingProcess::onTick(bool failed, bool safe) {
     if (phase_ == Phase::Wait) {
         // Keep the rod cast direction: small corrections only near the start.
         if (phaseTicks_ < 10) aimAtWater();
-        const EntityInfo* hook = nullptr;
-        float bestDistance = 1e9f;
-        for (const auto& entity : player.entities()) {
-            if (entity.type != "minecraft:fishing_hook") continue;
-            const float distance = static_cast<float>((entity.position - Vec3d::center(waterPos_)).lengthSq());
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                hook = &entity;
+        const auto entities = player.entities();
+        const EntityInfo* bobber = nullptr;
+        if (bobberId_)
+            for (const auto& entity : entities)
+                if (entity.id == bobberId_) { bobber = &entity; break; }
+        if (!bobber) {
+            // Acquire the bobber: an entity that appeared since the cast (or a
+            // hook/bobber-typed one) near the target water. The cast lands past
+            // the aim point by a few blocks, so the radius is generous; typed
+            // hooks win, then the closest to the target cell.
+            float bestDistance = 1e18f;
+            int bestRank = 3;  // lower is better: typed hook first, then appeared
+            const Vec3d center = Vec3d::center(waterPos_);
+            for (const auto& entity : entities) {
+                if (entity.isItem) continue;
+                const bool typed = entity.type.find("hook") != std::string::npos ||
+                                   entity.type.find("bobber") != std::string::npos;
+                const bool appeared = !entitiesBeforeCast_.contains(entity.id);
+                if (!typed && !appeared) continue;
+                const double dx = entity.position.x - center.x, dz = entity.position.z - center.z;
+                const double horizontal = dx * dx + dz * dz;
+                if (horizontal > 36.0) continue;  // within 6 blocks of the target cell
+                // Only acquire once the bobber is floating on the surface: in
+                // flight it is higher and falling fast, which must not be read
+                // as a bite. Resting bobber feet are just below the surface top.
+                if (entity.position.y < waterPos_.y + 0.45 || entity.position.y > waterPos_.y + 1.2) continue;
+                const int rank = typed ? 0 : 1;
+                if (rank < bestRank || (rank == bestRank && horizontal < bestDistance)) {
+                    bestRank = rank;
+                    bestDistance = static_cast<float>(horizontal);
+                    bobber = &entity;
+                }
+            }
+            if (bobber) {
+                bobberId_ = bobber->id;
+                bobberRestY_ = static_cast<float>(bobber->position.y);
+                bobberPrevY_ = bobberRestY_;
+                bobberRestSum_ = 0;
+                bobberRestCount_ = 0;
+                bobberBelowTicks_ = 0;
+                bobberFoundTicks_ = 0;
             }
         }
-        if (hook && bestDistance < 16.0f) {
+        if (bobber) {
             hookSeen_ = true;
-            const float y = static_cast<float>(hook->position.y);
-            hookMinY_ = std::min(hookMinY_, y);
-            const float surfaceY = static_cast<float>(waterPos_.y) + 0.85f;
-            if (y < surfaceY - 0.22f) {
-                next(Phase::Reel);
-                return pause;
+            failedCasts_ = 0;
+            bobberGoneTicks_ = 0;
+            ++bobberFoundTicks_;
+            const float y = static_cast<float>(bobber->position.y);
+            if (bobberFoundTicks_ >= 20 && bobberFoundTicks_ <= 50) {
+                // Settling window (after the landing bounce): average float height.
+                bobberRestSum_ += y;
+                bobberRestY_ = bobberRestSum_ / static_cast<float>(++bobberRestCount_);
             }
-        }
-        if (phaseTicks_ > 700) {  // ~35 s without a bite: reel in and recast
+            if (bobberFoundTicks_ > 50) {
+                // The bite: the fish has come to the white bobber (bubbles trail
+                // to it) and the bobber plunges under, well below its resting
+                // level — sustained, not a single wave dip.
+                const float plunge = bobberPrevY_ - y;
+                const float belowRest = bobberRestY_ - y;
+                bobberBelowTicks_ = belowRest > 0.20f ? bobberBelowTicks_ + 1 : 0;
+                if (bobberBelowTicks_ >= 2 || plunge > 0.14f) {
+                    reelTargetId_ = bobberId_;
+                    next(Phase::Reel);
+                    return pause;
+                }
+            }
+            bobberPrevY_ = y;
+        } else if (bobberId_ && ++bobberGoneTicks_ > 10) {
+            bobberId_ = 0;
+            reelTargetId_ = 0;
             next(Phase::Reel);
             return pause;
         }
-        if (hookSeen_ && !hook && phaseTicks_ > 60) {  // bobber vanished: reel in
+        if (!hookSeen_ && phaseTicks_ > 80) {
+            // The bobber never appeared: the cast did not take. Aim again and
+            // retry a few times before giving up.
+            if (++failedCasts_ > 5)
+                return fail("The bobber never lands in water; stand at open water facing it and retry");
+            next(Phase::Cast);
+            return pause;
+        }
+        if (phaseTicks_ > 700) {  // ~35 s without a bite: reel in and recast
+            reelTargetId_ = bobberId_;
             next(Phase::Reel);
             return pause;
         }
         return pause;
     }
     if (phase_ == Phase::Reel) {
-        if (phaseTicks_ <= 1 && player.selectedSlot() == rodSlot_) controls.setInput(Input::ClickRight, true);
-        if (phaseTicks_ > 6) {
-            pickupPos_.reset();
-            pickupWaitTicks_ = 0;
-            next(Phase::Pickup);
+        if (phaseTicks_ <= 1) bobberId_ = 0;
+        // Click again every few ticks until the bobber is actually gone: a
+        // single click can be swallowed (slot change not yet known, queue busy).
+        if (player.selectedSlot() == rodSlot_ && !player.slotChangePending() && phaseTicks_ % 4 == 1)
+            player.useHeldItem();
+        bool bobberGone = reelTargetId_ == 0;
+        if (!bobberGone) {
+            bobberGone = true;
+            for (const auto& entity : player.entities())
+                if (entity.id == reelTargetId_) { bobberGone = false; break; }
         }
-        return pause;
-    }
-    // Pickup: walk over the nearest dropped item, then recast.
-    const BlockPos feet = baritone_.playerFeet();
-    std::optional<BlockPos> nearest;
-    double bestDistance = 1e18;
-    for (const auto& entity : player.entities()) {
-        if (!entity.isItem) continue;
-        const double distance = (entity.position - player.position()).lengthSq();
-        if (distance < bestDistance) {
-            bestDistance = distance;
-            nearest = BlockPos{static_cast<int>(std::floor(entity.position.x)),
-                               static_cast<int>(std::floor(entity.position.y + 0.1)),
-                               static_cast<int>(std::floor(entity.position.z))};
+        if (bobberGone || phaseTicks_ > 30) {
+            // The catch flies straight into the inventory when reeled in:
+            // no walking to pick anything up, Baritone stays in place.
+            reelTargetId_ = 0;
+            next(Phase::Spot);
         }
-    }
-    if (nearest && bestDistance > 2.25) {
-        pickupPos_ = nearest;
-        pickupWaitTicks_ = 0;
-        return PathingCommand{std::make_shared<GoalNear>(*nearest, 1), PathingCommandType::RevalidateGoalAndPath};
-    }
-    if (pickupPos_ && feet.distSq(*pickupPos_) <= 4) {
-        next(Phase::Spot);
-        return pause;
-    }
-    if (++pickupWaitTicks_ > 60) {  // nothing (left) to pick up
-        next(Phase::Spot);
         return pause;
     }
     return pause;

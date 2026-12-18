@@ -7,6 +7,7 @@ class AnimalProcess : public Process {
 public:
     using Process::Process;
     void start(std::string species, bool harvest, int count, int keep, int radius);
+    const std::string& species() const { return species_; }
     bool isActive() override { return active_; }
     void onLostControl() override { active_ = false; target_ = 0; attempted_ = false; }
     std::optional<PathingCommand> onTick(bool failed, bool safe) override;

@@ -312,7 +312,7 @@ struct Color {
     X(std::string, gatherCraftFurnace, "", "Registered furnace station used by #gather craft") \
     X(int, gatherCraftBatch, 8, "Batch size for crafting gather materials with #produce") \
     /* ---- added for 1.14.0 ---- */ \
-    X(bool, renderEntities, true, "Outline nearby entities through walls") \
+    X(bool, renderEntities, false, "Outline all nearby entities through walls (off: only process targets)") \
     X(int, entitiesRenderRadius, 48, "Radius of the entity outlines") \
     X(bool, renderChunkBorders, false, "Draw chunk borders around the player") \
     X(bool, renderSpawnableBlocks, false, "Outline underground spots where mobs can spawn") \

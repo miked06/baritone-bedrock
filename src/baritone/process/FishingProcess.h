@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include <unordered_set>
 
 #include "baritone/api/PlayerContext.h"
 #include "baritone/process/Process.h"
@@ -24,9 +25,11 @@ public:
 
     // Hotbar slot of a usable rod (enchanted rods first), or -1.
     static int rodSlotFor(const PlayerContext& player);
+    // Runtime id of the tracked bobber while waiting (0 = none yet).
+    uint64_t bobberId() const { return bobberId_; }
 
 private:
-    enum class Phase { Spot, Cast, Wait, Reel, Pickup };
+    enum class Phase { Spot, Cast, Wait, Reel };
     Phase phase_ = Phase::Spot;
     bool active_ = false, succeeded_ = false;
     std::string failure_;
@@ -35,9 +38,12 @@ private:
     BlockPos waterPos_{};
     bool haveWater_ = false;
     bool hookSeen_ = false;
-    float hookMinY_ = 0;
-    std::optional<BlockPos> pickupPos_;
-    int pickupWaitTicks_ = 0;
+    int failedCasts_ = 0;
+    std::unordered_set<uint64_t> entitiesBeforeCast_;
+    uint64_t bobberId_ = 0;
+    float bobberRestY_ = 0, bobberPrevY_ = 0, bobberRestSum_ = 0;
+    int bobberFoundTicks_ = 0, bobberGoneTicks_ = 0, bobberRestCount_ = 0, bobberBelowTicks_ = 0;
+    uint64_t reelTargetId_ = 0;
 
     void next(Phase phase) { phase_ = phase; phaseTicks_ = 0; }
     std::optional<PathingCommand> fail(std::string reason);

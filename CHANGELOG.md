@@ -2,6 +2,14 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.14.2
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fishing and entity-rendering fixes, verified in game on 1.26.7101.0:
+
+- `#fish` actually casts now: the cast and reel clicks go through the mouse queue directly, because the ClickRight input path requires a solid targeted block and liquids are not targetable, so the rod never launched. The bobber is tracked by appearance after the cast (entity type strings are unreliable on 26.71), the bite is its plunge below the resting float level after the landing settle (with repeated reel clicks until the bobber is gone), and after reeling the catch flies straight into the inventory, so Baritone stays in place for the whole session — no walking to pick anything up.
+- Entity outlines are off by default (`renderEntities`): boxes now only appear for the active process targets (the `#animals` species, `#follow` targets by entity id, and the fishing bobber while `#fish` runs). Enable `renderEntities` for the previous all-entities behavior.
+- `Actor::identifier()` gained a strictly validated fallback to `fullName`/`canonicalName` for builds where the separate namespace/identifier strings read empty. (Most actor types still read empty on 26.71; a dedicated layout investigation is still needed there. Fishing no longer depends on it.)
+
 ## 1.14.1
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fix on top of 1.14.0, confirmed in game:
