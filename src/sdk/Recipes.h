@@ -12,4 +12,7 @@ void captureRecipeAction(void* manager,const void* action);
 struct WorkstationPreview { std::string method, collection; const ItemStack* output = nullptr; int levels = -1, materialCost = 0; };
 WorkstationPreview workstationPreview(LocalPlayer& player);
 std::vector<int> takeWorkstationOutput(LocalPlayer& player, const WorkstationPreview& expected);
+// Runs the enchanting table's native option handler (0-based option); returns
+// the request ids it emitted (empty if the option is unavailable right now).
+std::vector<int> enchantAtTable(LocalPlayer& player, int option);
 }

@@ -3,7 +3,9 @@
 #include "core/GameVersion.h"
 #include <Windows.h>
 #include <cstring>
+#include <format>
 #include <memory>
+#include <set>
 #include <unordered_map>
 #include "memory/Signatures.h"
 #include "core/Log.h"
@@ -88,10 +90,23 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     if (slot < 0 || slot >= size || size > 256) throw std::invalid_argument("Container slot outside supported bounds");
     ContainerSlotRef result; result.slot = slot; result.modelSlot=slot;
     std::memcpy(result.name.data(), static_cast<uint8_t*>(entry->second.get()) + 0x30, 12);
+    if (true) {
+        static std::set<std::string> loggedRefs;
+        if (loggedRefs.insert(collection).second) {
+            std::string hex;
+            for (uint8_t byte : result.name) hex += std::format("{:02x}", byte);
+            logger::debug("slotref {} header bytes {} reqslot {}", collection, hex, slot);
+        }
+    }
     // Network indices differ from the one-slot UI model indices. Anvil inputs
-    // use 1/2; grindstone uses shared-UI slots 16/17; furnace uses 0/1/2.
+    // use 1/2; enchanting uses shared-UI slots 14/15; grindstone uses
+    // shared-UI slots 16/17; furnace uses 0/1/2.
     if (result.name[0]==24 || result.name[0]==0) result.slot+=1;
     else if (result.name[0]==26 || result.name[0]==1) result.slot+=2;
+    else if (result.name[0]==22) result.slot+=14;
+    else if (result.name[0]==23) result.slot+=15;
+    else if (result.name[0]==47) result.slot+=4;
+    else if (result.name[0]==48) result.slot+=5;
     else if (result.name[0]==50) result.slot+=16;
     else if (result.name[0]==51) result.slot+=17;
     return result;
@@ -122,6 +137,20 @@ int sendContainerTransfer(LocalPlayer& player, const ContainerSlotRef& source, c
         std::memcpy(info + 0x10, reinterpret_cast<const uint8_t*>(stack) + offsets::ItemStack_netIdVariant, 0x18);
     };
     fill(action + offsets::ItemStackRequestTransfer_src, source, from); fill(action + offsets::ItemStackRequestTransfer_dst, target, to);
+    {
+        const auto hexOf = [](const ContainerSlotRef& ref) {
+            std::string hex;
+            for (uint8_t byte : ref.name) hex += std::format("{:02x}", byte);
+            return hex;
+        };
+        const auto variantOf = [](const ItemStack* stack) {
+            std::string hex;
+            const auto* bytes = reinterpret_cast<const uint8_t*>(stack) + offsets::ItemStack_netIdVariant;
+            for (int i = 0; i < 0x18; ++i) hex += std::format("{:02x}", bytes[i]);
+            return hex;
+        };
+        logger::debug("transfer send src {} slot {} net {} -> dst {} slot {} net {} count {}", hexOf(source), source.slot, variantOf(from), hexOf(target), target.slot, variantOf(to), count);
+    }
     sigs::ItemStackNet_beginRequest.as<void(__fastcall*)(void*, bool)>()(manager, false);
     auto* request = mem::member<void*>(manager, offsets::ItemStackNetManager_currentRequest);
     int id = request ? mem::member<int32_t>(request, 8) : 0;

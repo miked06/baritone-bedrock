@@ -2,6 +2,17 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.15.0
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Breeding, enchanting-table inputs and villager trading screens verified in game on 1.26.7101.0:
+
+- `#breed [animal] [count]`: breeds nearby animals of a species (`#animals list` / numeric type ids on 26.71, where actor type strings mostly read empty). Feeding is confirmed by the appearance of newborns (`baby` metadata never seen before), not by the in-love flag (which flips for whole herds after one feeding), and the process stops cleanly at the requested count.
+- `#enchant <table> <itemSlot> <lapisSlot> <option>`: inputs now land at the correct network slots (item 14, lapis 15 — the shared-UI numbering used by anvil 1/2 and grindstone 16/17), confirmed by server receipts in Survival. The native option handler (`enchantResult`) and option refresh are wired and profile-checked (native profile now passes 14/14 checks), but choosing the option from the bot is still unreliable when the items were placed by raw transfer: the model's option list only fills through the screen's slot-tap path (manual insertion in the UI shows options and enchants normally). The process fails cleanly at that step and the items are returned.
+- `#trade <giveSlot> <count> [maxTrades]`: the trade2 screen now opens through entity interaction and is adopted as a bot-owned container (previously the auto-close navigation closed it unused); villagers are found by type string or the measured numeric type id, trying candidates nearest-first. Ingredient deposits are accepted at the trade2 network slots (4/5) and restored cleanly when no offer matches. Executing a trade still needs the native offer selection (`performAutoTrade`) and is not yet completed by the bot.
+- Tier-3 smoke tests verified in game: schematic list/load/info/materials/verify/clear, technical audit, selection export to `.mcstructure`, ghostpack textured preview (load/status/off), quarry/mining/construction plan validations, and selection undo.
+
+Known limitations on 1.26.7101.0: main-inventory swaps through the creative scene (`#swap`) and opening an anvil via `#storage open` still fail for the reasons recorded in 1.14.0; actor type names mostly read empty (numeric type ids are used instead where needed).
+
 ## 1.14.2
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Fishing and entity-rendering fixes, verified in game on 1.26.7101.0:

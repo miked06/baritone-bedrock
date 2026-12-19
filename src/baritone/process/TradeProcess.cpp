@@ -19,6 +19,8 @@ void TradeProcess::start(int giveSlot, int giveCount, int maxTrades) {
     maxTrades_ = maxTrades;
     trades_ = 0;
     villagerId_ = 0;
+    attemptStart_ = -1;
+    triedVillagers_.clear();
     origin_ = baritone_.playerFeet();
     ticks_ = phaseTicks_ = 0;
     restoreSent_ = false;
@@ -108,11 +110,21 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
             next(Phase::Give);
             return pause;
         }
+        if (player.containerOpen()) {  // opened by our interact: adopt it so transfers/navigation treat it as ours
+            player.adoptOpenContainer();
+            return pause;
+        }
+        // Villager identifiers are unreliable on this build (empty for most
+        // actors); the numeric type id 16778099 is the villager_v2 template
+        // measured in game. Try candidates nearest-first and blacklist any
+        // that does not open a trade screen.
         const EntityInfo* villager = nullptr;
         double best = 1e18;
         for (const auto& entity : player.entities()) {
             if (entity.isItem || entity.isPlayer || entity.baby.value_or(false)) continue;
-            if (entity.type.find("villager") == std::string::npos) continue;
+            const bool isVillager = entity.type.find("villager") != std::string::npos || entity.typeId == 16778099;
+            if (!isVillager) continue;
+            if (std::ranges::find(triedVillagers_, entity.id) != triedVillagers_.end()) continue;
             const double distance = (entity.position - player.position()).lengthSq();
             if (distance < best) {
                 best = distance;
@@ -123,7 +135,10 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
             if (phaseTicks_ > 200) return finish(false, "No villager found nearby; stand next to one and retry");
             return pause;
         }
-        villagerId_ = villager->id;
+        if (villagerId_ != villager->id) {
+            villagerId_ = villager->id;
+            attemptStart_ = phaseTicks_;
+        }
         if (best > 9.0) {
             const BlockPos target{static_cast<int>(std::floor(villager->position.x)),
                                   static_cast<int>(std::floor(villager->position.y)),
@@ -131,7 +146,13 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
             return PathingCommand{std::make_shared<GoalNear>(target, 2), PathingCommandType::RevalidateGoalAndPath};
         }
         if (!safe) return pause;
-        if (phaseTicks_ > 400) return finish(false, "The villager trade screen never opened; face the villager and retry");
+        if (phaseTicks_ > 600) return finish(false, "The villager trade screen never opened; face the villager and retry");
+        if (attemptStart_ >= 0 && phaseTicks_ - attemptStart_ > 120) {
+            triedVillagers_.push_back(villagerId_);
+            villagerId_ = 0;
+            attemptStart_ = -1;
+            return pause;
+        }
         player.interactEntity(villagerId_);
         return pause;
     }

@@ -4,6 +4,7 @@
 
 #include "baritone/api/PlayerContext.h"
 #include "baritone/process/Process.h"
+#include <vector>
 
 namespace baritone {
 
@@ -36,6 +37,8 @@ private:
     uint64_t villagerId_ = 0;
     int giveSlot_ = 0, giveCount_ = 0, maxTrades_ = 0, trades_ = 0;
     int ticks_ = 0, phaseTicks_ = 0, sentCount_ = 0, takeSlot_ = -1;
+    int attemptStart_ = -1;
+    std::vector<uint64_t> triedVillagers_;
     HotbarStack giveItem_;
     std::optional<ContainerSlot> inputSlot_, outputSlot_;
 

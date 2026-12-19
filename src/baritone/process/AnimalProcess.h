@@ -1,23 +1,35 @@
 #pragma once
 #include <chrono>
+#include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include "baritone/process/Process.h"
 namespace baritone {
 class AnimalProcess : public Process {
 public:
     using Process::Process;
     void start(std::string species, bool harvest, int count, int keep, int radius);
+    // #breed: like start(false, ...) but completion counts newborns of the
+    // species appearing nearby, not feeds.
+    void startBreeding(std::string species, int babies, int radius);
     const std::string& species() const { return species_; }
+    // Numeric actor type for a species on this game build (the name string is
+    // empty for most actors on 26.71, the numeric type is reliable). Measured
+    // in game by summoning each species and reading #entities.
+    static std::optional<uint32_t> typeIdFor(const std::string& normalizedSpecies);
     bool isActive() override { return active_; }
     void onLostControl() override { active_ = false; target_ = 0; attempted_ = false; }
     std::optional<PathingCommand> onTick(bool failed, bool safe) override;
     std::string displayName() const override;
 private:
     bool active_ = false, harvest_ = false, attempted_ = false;
+    bool breedBabies_ = false, fedOnce_ = false, baselineDone_ = false;
     std::string species_;
+    std::optional<uint32_t> speciesTypeId_;
     int requested_ = 0, completed_ = 0, keep_ = 2, radius_ = 16, actionTicks_ = 0;
     BlockPos center_{};
     uint64_t target_ = 0;
     std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> cooldowns_;
+    std::unordered_set<uint64_t> knownIds_;
 };
 }

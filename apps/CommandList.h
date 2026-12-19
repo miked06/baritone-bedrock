@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 121> panelCommands{{
+inline constexpr std::array<PanelCommand, 122> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -18,6 +18,7 @@ inline constexpr std::array<PanelCommand, 121> panelCommands{{
     {"bactor", "bactor <x y z> [vtIndex] [bytes]", "Dev: call a BlockSource virtual function on a position (block entity lookup) and dump its result"},
     {"blacklist", "blacklist", "#goto <block>: blacklist the nearest matching block"},
     {"break", "break <dx> <dy> <dz>", "Dev: break a block (relative to feet)"},
+    {"breed", "breed <species> <babies> [radius]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory"},
     {"build", "build [name] [x y z]", "Build a file from the schematics folder (.mcstructure, .schem, .litematic; no arguments: list files)"},
     {"calc", "calc <x> [y] <z> | clear", "Preview a path and its required block actions without moving"},
     {"click", "click [cancel|here]", "Choose a goal or drag a selection using the crosshair and mouse buttons"},

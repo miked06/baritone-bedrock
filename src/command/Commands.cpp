@@ -1146,9 +1146,12 @@ void registerAll(CommandManager& manager, Bot& bot) {
             return d(a) < d(b);
         });
         chat::info(std::format("{} entities", list.size()));
-        for (std::size_t i = 0; i < list.size() && i < 10; ++i) {
+        for (std::size_t i = 0; i < list.size() && i < 60; ++i) {
             const auto& e = list[i];
-            chat::info(std::format("{} {} at {:.1f} {:.1f} {:.1f}", e.type, e.name, e.position.x, e.position.y, e.position.z));
+            const auto flag = [](const std::optional<bool>& value) { return value ? (*value ? "1" : "0") : "?"; };
+            chat::info(std::format("{} {} [tid={} baby={} love={}] at {:.1f} {:.1f} {:.1f}",
+                                   e.type, e.name, e.typeId, flag(e.baby), flag(e.inLove),
+                                   e.position.x, e.position.y, e.position.z));
         }
     }});
 

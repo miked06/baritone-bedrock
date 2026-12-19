@@ -18,7 +18,23 @@ void AnimalProcess::start(std::string species, bool harvest, int count, int keep
     if (!diets.contains(species)) throw std::invalid_argument("Supported animals: cow, mooshroom, sheep, chicken, pig, rabbit");
     if (count < 1 || count > 64 || keep < 2 || keep > 256 || radius < 1 || radius > 64) throw std::invalid_argument("Count 1..64, minimum kept adults 2..256, radius 1..64");
     onLostControl(); species_ = std::move(species); harvest_ = harvest; requested_ = count; keep_ = keep; radius_ = radius;
+    speciesTypeId_ = typeIdFor(species_);
+    breedBabies_ = false; fedOnce_ = false; baselineDone_ = false; knownIds_.clear();
     completed_ = 0; actionTicks_ = 0; center_ = baritone_.playerFeet(); active_ = true;
+}
+void AnimalProcess::startBreeding(std::string species, int babies, int radius) {
+    start(std::move(species), false, babies, 2, radius);
+    breedBabies_ = true;
+}
+std::optional<uint32_t> AnimalProcess::typeIdFor(const std::string& normalizedSpecies) {
+    // Actor type ids measured in game on 1.26.7101.0 via #entities after
+    // summoning each species; the name strings are empty for most actors.
+    static const std::unordered_map<std::string, uint32_t> ids = {
+        {"minecraft:cow", 4875}, {"minecraft:pig", 4876}, {"minecraft:sheep", 4880},
+        {"minecraft:chicken", 4874}, {"minecraft:rabbit", 4882}, {"minecraft:mooshroom", 4996},
+    };
+    const auto found = ids.find(normalizedSpecies);
+    return found == ids.end() ? std::nullopt : std::optional<uint32_t>(found->second);
 }
 std::string AnimalProcess::displayName() const { return std::format("{} {}: {}/{}", harvest_ ? "Harvesting" : "Breeding", species_, completed_, requested_); }
 std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
@@ -27,13 +43,27 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
         baritone_.logDirect(reason, error); onLostControl(); return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
     };
     auto entities = baritone_.player().entities();
+    const auto matchesSpecies = [&](const EntityInfo& e) {
+        return e.type == species_ || (speciesTypeId_ && e.typeId == *speciesTypeId_);
+    };
     std::erase_if(entities, [&](const EntityInfo& e) {
         const BlockPos p{int(std::floor(e.position.x)), int(std::floor(e.position.y)), int(std::floor(e.position.z))};
         auto* ctx = baritone_.liveContext();
-        return e.type != species_ || p.distSq(center_) > int64_t(radius_) * radius_ ||
+        return !matchesSpecies(e) || p.distSq(center_) > int64_t(radius_) * radius_ ||
             (ctx && !ctx->permitsModify(p)) || (!baritone_.selections().all().empty() && !baritone_.selections().contains(p));
     });
-    int adults = static_cast<int>(std::ranges::count_if(entities, [](const EntityInfo& e) { return e.baby.has_value() && !*e.baby && !e.dead; }));
+    if (breedBabies_) {
+        // Newborns are matching animals that were not there at the baseline
+        // (taken on the first tick) and appear after we started feeding.
+        if (!baselineDone_) {
+            for (const auto& e : entities) knownIds_.insert(e.id);
+            baselineDone_ = true;
+        } else {
+            for (const auto& e : entities)
+                if (knownIds_.insert(e.id).second && fedOnce_ && e.baby.value_or(false)) ++completed_;
+        }
+    }
+    int adults = static_cast<int>(std::ranges::count_if(entities, [](const EntityInfo& e) { return !(e.baby && *e.baby) && !e.dead; }));
     if (completed_ >= requested_) return stop("Animal task complete", false);
     auto target = std::ranges::find_if(entities, [&](const EntityInfo& e) { return e.id == target_; });
     if (target_ && target == entities.end()) return stop("Animal target disappeared; completion was not confirmed", true);
@@ -42,7 +72,7 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
             ++completed_; target_ = 0; attempted_ = false; actionTicks_ = 0;
             return PathingCommand{nullptr, PathingCommandType::RequestPause};
         }
-        if (!harvest_ && attempted_ && target->inLove.value_or(false)) {
+        if (!harvest_ && !breedBabies_ && attempted_ && target->inLove.value_or(false)) {
             cooldowns_[target_] = std::chrono::steady_clock::now() + std::chrono::minutes(5);
             ++completed_; target_ = 0; attempted_ = false; actionTicks_ = 0;
             return PathingCommand{nullptr, PathingCommandType::RequestPause};
@@ -53,16 +83,24 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
         std::erase_if(cooldowns_, [&](const auto& entry) { return entry.second <= now; });
         double nearest = 1e100;
         for (auto it = entities.begin(); it != entities.end(); ++it) {
-            if (!it->baby || *it->baby || it->dead || cooldowns_.contains(it->id)) continue;
-            if (!harvest_ && (!it->inLove || *it->inLove)) continue;
+            if ((it->baby && *it->baby) || it->dead || cooldowns_.contains(it->id)) continue;
+            // In #breed mode the love flag is not trusted for skipping: on
+            // 26.71 it reads true for the whole herd after one animal is fed.
+            // Fed animals are excluded via cooldowns_ instead.
+            if (!harvest_ && !breedBabies_ && it->inLove && *it->inLove) continue;
             auto distance = (it->position - baritone_.player().position()).lengthSq();
             if (distance < nearest) { nearest = distance; target = it; }
         }
-        if (target == entities.end()) return stop("No eligible adults with known age/state are available", false);
+        if (target == entities.end()) return stop(std::format("No eligible adults with known age/state are available (matched {}, cooldowns {})", entities.size(), cooldowns_.size()), false);
         target_ = target->id; attempted_ = false; actionTicks_ = 0;
     }
     if (failed) return stop("No path to the selected animal", true);
-    if (target->baby.value_or(true)) return stop("Animal age changed or could not be verified; task stopped", true);
+    if (target->baby && *target->baby) {
+        // Turned out to be a baby: cool it down and pick another adult.
+        cooldowns_[target_] = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+        target_ = 0; attempted_ = false; actionTicks_ = 0;
+        return PathingCommand{nullptr, PathingCommandType::RequestPause};
+    }
     if (harvest_ && adults <= keep_) return stop("Adult population reached the configured minimum; harvesting stopped", false);
     const auto distance = (target->position - baritone_.player().position()).lengthSq();
     if (distance > 4) {
@@ -76,8 +114,25 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
         if (!baritone_.inventory().selectItem([&](const HotbarStack& item) { return std::ranges::find(food, item.name) != food.end(); }, true))
             return stop("Missing animal feed", true);
         if (player.slotChangePending() || player.inventoryMovePending()) return PathingCommand{nullptr, PathingCommandType::RequestPause};
-        if (!attempted_) attempted_ = player.interactEntity(target_);
-        if (++actionTicks_ > 100) return stop("Feeding was not confirmed by the animal's breeding state", true);
+        if (!attempted_) {
+            attempted_ = player.interactEntity(target_);
+            if (attempted_) fedOnce_ = true;
+        }
+        if (breedBabies_ && attempted_ && actionTicks_ > 10) {
+            // Feed dispatched: cool this animal down and move to the next.
+            // (#breed completion is the newborn appearing, not the love flag,
+            // which reads true for the whole herd on this build.)
+            cooldowns_[target_] = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+            target_ = 0; attempted_ = false; actionTicks_ = 0;
+            return PathingCommand{nullptr, PathingCommandType::RequestPause};
+        }
+        if (++actionTicks_ > 100) {
+            // Not confirmed in love: cool this animal down and try another
+            // instead of abandoning the whole breeding run.
+            cooldowns_[target_] = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+            target_ = 0; attempted_ = false; actionTicks_ = 0;
+            return PathingCommand{nullptr, PathingCommandType::RequestPause};
+        }
     } else {
         if (actionTicks_ % 10 == 0) player.attackEntity(target_);
         if (++actionTicks_ > 400) return stop("Animal harvest timed out; no kill was assumed", true);

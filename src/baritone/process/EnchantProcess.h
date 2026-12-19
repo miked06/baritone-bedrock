@@ -26,7 +26,7 @@ public:
     const std::string& failure() const { return failure_; }
 
 private:
-    enum class Phase { Open, Item, ItemReceipt, Lapis, LapisReceipt, Choose, Result, Close, Return };
+    enum class Phase { Open, Item, ItemReceipt, Lapis, LapisReceipt, Choose, Result, TakeReceipt, Close, Return };
     Phase phase_ = Phase::Open;
     bool active_ = false, succeeded_ = false;
     std::string failure_;
@@ -34,11 +34,12 @@ private:
     int itemSlot_ = 0, lapisSlot_ = 0, option_ = 1, ticks_ = 0, phaseTicks_ = 0;
     int lapisCount_ = 0;
     HotbarStack item_, lapis_;
-    std::optional<ContainerSlot> itemInput_, lapisInput_, optionSlot_;
+    std::optional<ContainerSlot> itemInput_, lapisInput_;
     int takeSlot_ = -1;
 
     void next(Phase phase) { phase_ = phase; phaseTicks_ = 0; }
-    bool discoverSlots();
+    bool discoverInputs();
+    std::optional<ContainerSlot> findSlot(const ContainerSlot& wanted) const;
     std::string slotListing() const;
 };
 

@@ -987,6 +987,14 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         }
         throw CommandError("Usage: #animals list|breed|harvest");
     }});
+    manager.add({{"breed"}, "breed <species> <babies> [radius]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory", [&bot](const Args& args) {
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        if (args.size() < 2 || args.size() > 3) throw CommandError("Usage: #breed <cow|mooshroom|sheep|chicken|pig|rabbit> <babies 1..64> [radius 1..64]");
+        const int babies = parseInt(args[1], "baby count"), radius = args.size() == 3 ? parseInt(args[2], "radius") : 16;
+        bot.cancelAll();
+        try { bot.baritone().animals().startBreeding(args[0], babies, radius); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Breeding {} until {} baby(ies) are born", args[0], babies));
+    }});
     manager.add({{"survival"}, "survival <on|off|home x y z|threshold food health>", "Eat safe food, retreat from nearby hostiles and return home for supplies", [&bot](const Args& args) {
         auto& assistant = bot.baritone().survival();
         if (args.empty()) {

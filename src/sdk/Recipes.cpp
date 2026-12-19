@@ -103,6 +103,49 @@ std::vector<int> takeWorkstationOutput(LocalPlayer& player, const WorkstationPre
     mem::callVirtual<int, const Slot&, int, const std::vector<AutoPlace>&, NativeResults&>(control, 15, slot, 1, destinations, results);
     return ids;
 }
+void* enchantingController(LocalPlayer& player) {
+    auto* manager = player.containerManager(); if (!mem::isReadable(manager, 0x108)) return nullptr;
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return nullptr;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (mem::isReadable(pointer, 0x200) &&
+            reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) == base + gameversion::profile().enchantTable)
+            return const_cast<void*>(pointer);
+    }
+    return nullptr;
+}
+std::vector<int> enchantAtTable(LocalPlayer& player, int option) {
+    std::vector<int> ids;
+    if (option < 0 || option > 2 || captured) return ids;
+    auto* control = enchantingController(player); if (!control) return ids;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    // The model's option list is recomputed by the game when the input slot
+    // changes through the UI; a raw transfer bypasses that path, so refresh
+    // it here while it is still empty.
+    const auto* model = mem::member<const void*>(control, 0xB8);
+    const auto countOptions = [&] {
+        if (!mem::isReadable(model, 0x1A8)) return -1;
+        const auto* begin = mem::member<const uint8_t*>(model, 0x198);
+        const auto* end = mem::member<const uint8_t*>(model, 0x1A0);
+        if (!begin && !end) return 0;
+        return (begin && end && end >= begin) ? static_cast<int>((end - begin) / 128) : -1;
+    };
+    if (countOptions() == 0) {
+        // The game refreshes options through its registered callback when the
+        // input changes in the UI; a raw transfer bypasses it, so invoke the
+        // same callback (holder+controller, model) to fill the option list.
+        struct RefreshHolder { void* pad; void* controller; };
+        RefreshHolder holder{nullptr, control};
+        reinterpret_cast<void(*)(void*, void*)>(base + gameversion::profile().enchantRefresh)(&holder, const_cast<void*>(model));
+    }
+    CaptureScope scope(ids);
+    // EnchantingContainerManagerController::enchantResult(int): builds the
+    // whole craft/consume/place request for one option from the model's
+    // computed options; a raw transfer cannot do this.
+    reinterpret_cast<void(*)(void*, int)>(base + gameversion::profile().enchantResult)(control, option);
+    return ids;
+}
 std::vector<RecipeChoice> visibleRecipes(LocalPlayer& player,std::string_view item) {
     std::vector<RecipeChoice> result;
     std::unordered_set<std::string> seen;

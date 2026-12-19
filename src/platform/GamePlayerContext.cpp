@@ -410,6 +410,7 @@ void GamePlayerContext::closeOwnedInventory() {
 void GamePlayerContext::onItemStackResponse(int requestId, int result, const void* response) {
     if (craft_ && craft_->responses.contains(requestId)) craft_->responses[requestId]=result;
     if (repair_ && repair_->responses.contains(requestId)) repair_->responses[requestId]=result;
+    if (enchant_ && enchant_->responses.contains(requestId)) enchant_->responses[requestId]=result;
     if (transfer_ && transfer_->id == requestId) {
         transfer_->result = result;
         if (result == 0) transfer_->receipt = sdk::containerTransferReceipt(response, transfer_->source, transfer_->target);
@@ -456,37 +457,58 @@ int GamePlayerContext::countItem(std::string_view name) const {
 
 bool GamePlayerContext::containerOpen() const { return player_ && player_->containerManager(); }
 bool GamePlayerContext::ownedContainerReady() const { return ownedContainer_ && player_ && player_->containerManager() == ownedContainer_; }
+bool GamePlayerContext::adoptOpenContainer() {
+    if (!player_ || !player_->containerManager() || ownedContainerReady()) return ownedContainerReady();
+    ownedContainer_ = player_->containerManager();
+    ownedContainerPos_.reset();
+    containerClosing_ = false;
+    return true;
+}
 bool GamePlayerContext::openContainerAt(BlockPos pos) {
-    if (!player_ || !region_ || isSneaking() || inventoryMovePending() || containerClosing_) return false;
+    if (!player_ || !region_) { transferError_ = "No player or world region"; return false; }
+    if (isSneaking()) { transferError_ = "Sneaking prevents opening containers; release sneak"; return false; }
+    if (inventoryMovePending()) { transferError_ = "An inventory action is still pending"; return false; }
+    if (containerClosing_) { transferError_ = "A container is still closing"; return false; }
     if (ownedContainerReady()) return ownedContainerPos_ == pos;
     if (containerOpening_) return containerOpening_->first == pos;
     if (containerOpen()) { transferError_ = "Close the current container before starting automatic storage"; return false; }
     auto world = WorldTracker::get().snapshot(); if (!world) return false;
     if (auto policy = world->protection(); policy && !policy->permitsModify(pos)) { transferError_ = "Container is in a protected area"; return false; }
     const auto target = baritone::Vec3d::center(pos);
-    if ((target - eyePosition()).lengthSq() > blockReachDistance() * blockReachDistance()) return false;
+    if ((target - eyePosition()).lengthSq() > blockReachDistance() * blockReachDistance()) {
+        transferError_ = "Container out of reach";
+        return false;
+    }
     const auto* block = region_->getBlock(toSdk(pos)); if (!block) return false;
     const auto name = block->serializationId().string("name").value_or("");
     if (name != "minecraft:chest" && name != "minecraft:trapped_chest" && name != "minecraft:barrel" && name.find("shulker_box") == std::string::npos &&
         name != "minecraft:furnace" && name != "minecraft:lit_furnace" && name != "minecraft:crafting_table" &&
         name != "minecraft:blast_furnace" && name != "minecraft:lit_blast_furnace" && name != "minecraft:smoker" && name != "minecraft:lit_smoker" &&
-        name != "minecraft:anvil" && name != "minecraft:chipped_anvil" && name != "minecraft:damaged_anvil" && name != "minecraft:grindstone") {
+        name != "minecraft:anvil" && name != "minecraft:chipped_anvil" && name != "minecraft:damaged_anvil" && name != "minecraft:grindstone" &&
+        name != "minecraft:enchanting_table") {
         transferError_ = "The registered block is not a supported container or workstation"; return false;
     }
     baritone::BlockStateInterface blocks(world);
     auto aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), target, rotation());
     auto hit = baritone::rayTrace(blocks, eyePosition(), aim, blockReachDistance());
-    if ((!hit || hit->pos != pos) && name.ends_with("shulker_box")) {
-        // A block stacked on the box can hide its center while its side is still visible.
-        for (auto face : baritone::kHorizontals) {
-            const auto offset = baritone::offsetOf(face);
-            const auto side = target + baritone::Vec3d{offset.x * 0.49, 0, offset.z * 0.49};
-            aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), side, rotation());
+    if (!hit || hit->pos != pos) {
+        // Low workstations (enchanting table, anvil...) are missed when aiming
+        // at the block center from above: retry at lower and side aim points.
+        const baritone::Vec3d aimPoints[] = {
+            {target.x, pos.y + 0.25, target.z},
+            {target.x, pos.y + 0.75, target.z},
+            {pos.x + 0.02, pos.y + 0.5, target.z},
+            {pos.x + 0.98, pos.y + 0.5, target.z},
+            {target.x, pos.y + 0.5, pos.z + 0.02},
+            {target.x, pos.y + 0.5, pos.z + 0.98},
+        };
+        for (const auto& point : aimPoints) {
+            aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), point, rotation());
             hit = baritone::rayTrace(blocks, eyePosition(), aim, blockReachDistance());
             if (hit && hit->pos == pos) break;
         }
     }
-    if (!hit || hit->pos != pos) return false;
+    if (!hit || hit->pos != pos) { transferError_ = "No line of sight to the container"; return false; }
     player_->gameMode()->buildBlock(toSdk(pos), static_cast<sdk::Face>(hit->face));
     containerOpening_ = std::pair{pos, tick_}; containerClosing_ = false; transferError_.clear();
     return true;
@@ -523,8 +545,13 @@ std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
     for (int i = 0; i < 36; ++i) result.push_back({"player", i, true, describe(inventory->getItem(i), true)});
     std::set<std::tuple<uint8_t, int, bool, uint32_t>> seen;
     for (const auto& view : sdk::openContainerViews(*player_)) {
+        static std::set<std::string> loggedViews;
+        if (loggedViews.insert(view.name + "#" + std::to_string(view.networkName)).second)
+            logger::debug("Container view: {} network {} slots {}", view.name, view.networkName, view.size);
         if (view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
             view.networkName != 24 && view.networkName != 25 && view.networkName != 26 && view.networkName != 45 && view.networkName != 46 &&
+            view.networkName != 22 && view.networkName != 23 && view.networkName != 31 && view.networkName != 32 && view.networkName != 33 &&
+            view.networkName != 47 && view.networkName != 48 && view.networkName != 49 &&
             view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52) continue;
         for (int i = 0; i < view.size; ++i) {
             auto ref = sdk::containerSlotRef(*player_, view.name, i);
@@ -601,6 +628,14 @@ bool GamePlayerContext::takeRepairOutput(const baritone::RepairPreview& expected
     for (int id : ids) pending.responses.emplace(id, -1);
     repair_ = std::move(pending); repairState_ = baritone::TransferState::Pending; repairError_.clear(); return true;
 }
+bool GamePlayerContext::performEnchant(int option) {
+    if (!ownedContainerReady() || inventoryMovePending() || option < 1 || option > 3) return false;
+    const auto ids = sdk::enchantAtTable(*player_, option - 1);
+    if (ids.empty()) { enchantError_ = "The enchanting table produced no enchantment request (option unavailable, or lapis/XP missing)"; return false; }
+    Enchant pending; pending.sent = tick_;
+    for (int id : ids) pending.responses.emplace(id, -1);
+    enchant_ = std::move(pending); enchantState_ = baritone::TransferState::Pending; enchantError_.clear(); return true;
+}
 void GamePlayerContext::advanceCraft() {
     auto& pending = *craft_;
     const auto reject = [&](std::string_view error) {
@@ -645,6 +680,17 @@ void GamePlayerContext::advanceContainer() {
             repairState_ = baritone::TransferState::Accepted; repair_.reset(); slotChangedAt_ = tick_;
         }
     }
+    if (enchant_) {
+        const bool rejected = std::ranges::any_of(enchant_->responses, [](const auto& r) { return r.second > 0; });
+        const bool accepted = std::ranges::all_of(enchant_->responses, [](const auto& r) { return r.second == 0; });
+        if (rejected || tick_ - enchant_->sent > 140) {
+            enchantState_ = baritone::TransferState::Rejected;
+            enchantError_ = rejected ? "Enchanting request refused by the server; inspect lapis, XP level and bookshelves before retrying" : "Enchanting request was not answered; inspect the open screen before retrying";
+            enchant_.reset();
+        } else if (accepted) {
+            enchantState_ = baritone::TransferState::Accepted; enchant_.reset(); slotChangedAt_ = tick_;
+        }
+    }
     if (craft_) advanceCraft();
     if (containerOpening_) {
         if (player_->containerManager()) {
@@ -671,7 +717,7 @@ void GamePlayerContext::advanceContainer() {
         ownedContainer_ = nullptr;
         ownedContainerPos_.reset();
     }
-    if (containerClosing_ && !containerOpening_ && !transfer_ && !craft_ && !repair_) {
+    if (containerClosing_ && !containerOpening_ && !transfer_ && !craft_ && !repair_ && !enchant_) {
         if (ownedContainer_ && player_->containerManager() == ownedContainer_) { player_->closeInventory(); inventoryClosedAt_ = tick_; }
         ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerClosing_ = false;
     }
@@ -705,6 +751,7 @@ std::vector<baritone::EntityInfo> GamePlayerContext::readEntities() const {
         if (!actor->stateVector() || !actor->aabbShape()) continue;
         baritone::EntityInfo e;
         e.id = actor->runtimeId();
+        e.typeId = actor->typeId();
         e.type = actor->identifier();
         e.isPlayer = actor->isPlayer();
         e.isItem = actor->isItem();

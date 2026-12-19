@@ -91,18 +91,27 @@ bool validateNativeProfile() {
         }
     }
     constexpr uint8_t prefix[]{0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xEC,0x90,0,0,0};
+    constexpr uint8_t enchantPrefix[]{0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xEC,0xE8,0x04,0,0};
     constexpr uint8_t scenePrefix[]{0x55,0x48,0x83,0xEC,0x70,0x48,0x8D,0x6C,0x24,0x70};
     constexpr uint8_t recipeSelectPrefix[]{0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xEC,0x78,0x01,0x00,0x00,0x48,0x8D,0xAC,0x24,0x80,0x00,0x00,0x00};
     const auto* key = reinterpret_cast<const void*>(base + p.inventoryKey);
     const auto* scene = reinterpret_cast<const void*>(base + p.scenePop);
     const auto* select = reinterpret_cast<const void*>(base + p.recipeSelect);
     const auto* empty = reinterpret_cast<const uintptr_t*>(base + p.emptyStack);
+    const auto* enchant = reinterpret_cast<const void*>(base + p.enchantResult);
+    const auto* enchantRecalc = reinterpret_cast<const void*>(base + p.enchantRecalc);
+    const auto* enchantRefresh = reinterpret_cast<const void*>(base + p.enchantRefresh);
+    constexpr uint8_t enchantRecalcPrefix[]{0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xEC,0xB8,0x0B,0,0};
+    constexpr uint8_t enchantRefreshPrefix[]{0x55,0x56,0x57,0x48,0x83,0xEC,0x50,0x48,0x8D,0x6C,0x24,0x50,0x48,0xC7,0x45,0xF8,0xFE,0xFF,0xFF,0xFF};
     // inventoryKey and recipeSelect are not ported yet (profile value 0): their
     // features (creative inventory screen, recipe-book replay) stay disabled.
     bool keyOk = !p.inventoryKey || (mem::isReadable(key, sizeof(prefix)) && !std::memcmp(key, prefix, sizeof(prefix)));
+    bool enchantOk = mem::isReadable(enchant, sizeof(enchantPrefix)) && !std::memcmp(enchant, enchantPrefix, sizeof(enchantPrefix)) &&
+                     mem::isReadable(enchantRecalc, sizeof(enchantRecalcPrefix)) && !std::memcmp(enchantRecalc, enchantRecalcPrefix, sizeof(enchantRecalcPrefix)) &&
+                     mem::isReadable(enchantRefresh, sizeof(enchantRefreshPrefix)) && !std::memcmp(enchantRefresh, enchantRefreshPrefix, sizeof(enchantRefreshPrefix));
     bool selectOk = !p.recipeSelect || (mem::isReadable(select, sizeof(recipeSelectPrefix)) &&
                                         !std::memcmp(select, recipeSelectPrefix, sizeof(recipeSelectPrefix)));
-    if (!keyOk || !selectOk ||
+    if (!keyOk || !selectOk || !enchantOk ||
         !mem::isReadable(scene, sizeof(scenePrefix)) || std::memcmp(scene, scenePrefix, sizeof(scenePrefix)) ||
         !mem::isReadable(empty, 0x98) || *empty != base + p.itemStackTable || empty[1] || empty[2] ||
         *(reinterpret_cast<const uint8_t*>(empty) + 0x22)) {

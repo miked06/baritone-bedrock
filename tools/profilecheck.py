@@ -17,6 +17,7 @@ def native_profiles():
     fields = ('craftingTable', 'craft', 'discard', 'recipeSelect', 'craftingSlotTap',
               'anvilTable', 'anvilPreview', 'anvilTake',
               'grindstoneTable', 'grindstonePreview', 'grindstoneTake',
+              'enchantTable', 'enchantResult', 'enchantRecalc', 'enchantRefresh',
               'inventoryKey', 'scenePop', 'emptyStack', 'itemStackTable')
     profiles = {version: dict(zip(fields, (int(value.strip(), 16) for value in addresses.split(',')), strict=True))
                 for version, addresses in entries}
@@ -61,6 +62,12 @@ def check_profile(dump, image_base=None, package=None):
     select_prefix = bytes.fromhex('55 41 57 41 56 56 57 53 48 81 ec 78 01 00 00 48 8d ac 24 80 00 00 00')
     rows.append({'check': 'recipe select handler' if values['recipeSelect'] else 'recipe select handler (not ported)',
                  'valid': not values['recipeSelect'] or image.bytes(values['recipeSelect'], len(select_prefix)) == select_prefix})
+    rows.append({'check': 'enchant result handler',
+                 'valid': image.bytes(values['enchantResult'], 19) == bytes.fromhex('55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec e8 04 00 00')})
+    rows.append({'check': 'enchant recalculate handler',
+                 'valid': image.bytes(values['enchantRecalc'], 19) == bytes.fromhex('55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec b8 0b 00 00')})
+    rows.append({'check': 'enchant refresh handler',
+                 'valid': image.bytes(values['enchantRefresh'], 20) == bytes.fromhex('55 56 57 48 83 ec 50 48 8d 6c 24 50 48 c7 45 f8 fe ff ff ff')})
     empty = values['emptyStack']
     rows.append({'check': 'canonical empty stack', 'valid': image.u64(empty) - base == values['itemStackTable'] and
                  image.u64(empty + 8) == 0 and image.u64(empty + 16) == 0 and image.u8(empty + 0x22) == 0})

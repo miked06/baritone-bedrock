@@ -38,6 +38,7 @@ struct HotbarStack {
 // An entity of the world, copied (safe to keep after the tick).
 struct EntityInfo {
     uint64_t id = 0;       // runtime id
+    uint32_t typeId = 0;   // numeric actor type (reliable where the name string is not)
     std::string type;      // "minecraft:zombie", "minecraft:player", "minecraft:item"
     std::string name;      // player name (players only)
     std::string itemName;  // dropped items: "minecraft:diamond"
@@ -120,6 +121,7 @@ public:
     virtual bool attackEntity(uint64_t) { return false; }
     virtual bool containerOpen() const { return false; }
     virtual bool ownedContainerReady() const { return false; }
+    virtual bool adoptOpenContainer() { return false; }
     virtual bool openContainerAt(BlockPos) { return false; }
     virtual void closeOwnedContainer() {}
     // Close the currently open inventory/container screen, whoever opened it.
@@ -136,6 +138,10 @@ public:
     virtual bool takeRepairOutput(const RepairPreview&) { return false; }
     virtual TransferState repairState() const { return TransferState::Idle; }
     virtual std::string repairError() const { return {}; }
+    // Runs the open enchanting table's native option handler (option 1..3).
+    virtual bool performEnchant(int /*option*/) { return false; }
+    virtual TransferState enchantState() const { return TransferState::Idle; }
+    virtual std::string enchantError() const { return {}; }
     // Amplifier (0 = level I) of an active effect ("haste", "mining_fatigue"), -1 if none.
     virtual int effectAmplifier(std::string_view) const { return -1; }
     virtual bool useHeldItem() { return false; }

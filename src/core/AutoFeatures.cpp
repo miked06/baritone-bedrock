@@ -542,6 +542,7 @@ void Bot::refreshRenderScans() {
                 for (const auto& followed : baritone_->follow().following()) followingIds.insert(followed.id);
             std::string speciesToken = baritone_->animals().species();
             if (speciesToken.starts_with("minecraft:")) speciesToken.erase(0, 10);
+            const auto speciesTid = baritone_->animals().typeIdFor(baritone_->animals().species());
             struct Candidate {
                 platform::PathRenderer::Frame::EntityBox box;
                 double distance = 0;
@@ -575,8 +576,10 @@ void Bot::refreshRenderScans() {
                     tint = {255, 220, 0};
                 } else if (followActive && followingIds.contains(entity.id)) {
                     tint = {0, 220, 255};
-                } else if (animalsActive && !speciesToken.empty() &&
-                           (entity.type == baritone_->animals().species() || entity.type.find(speciesToken) != std::string::npos)) {
+                } else if (animalsActive &&
+                           (entity.type == baritone_->animals().species() ||
+                            (speciesTid && entity.typeId == *speciesTid) ||
+                            (!speciesToken.empty() && entity.type.find(speciesToken) != std::string::npos))) {
                     tint = {80, 255, 120};
                 } else {
                     continue;
@@ -651,7 +654,7 @@ void Bot::refreshRenderScans() {
                 if (settings.structureFinder) {
                     if (const auto type = classifyStructure(counts)) {
                         const int centerX = chunkX * 16 + 8, centerZ = chunkZ * 16 + 8;
-                        const std::string key = std::format("{}|{}|{}|{}", *type, dimension, centerX >> 6, centerZ >> 6);
+                        const std::string key = std::format("{}|{}|{}|{}", *type, dimension, centerX >> 7, centerZ >> 7);
                         if (announcedStructures_.insert(key).second) {
                             std::string slug;
                             for (char ch : *type) {

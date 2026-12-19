@@ -35,6 +35,7 @@ public:
             ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerOpening_.reset(); transfer_.reset(); containerClosing_ = false; containerCloseRequested_ = false;
             craft_.reset(); craftState_ = baritone::TransferState::Idle; craftError_.clear();
             repair_.reset(); repairState_ = baritone::TransferState::Idle;
+            enchant_.reset(); enchantState_ = baritone::TransferState::Idle; enchantError_.clear();
         }
         player_ = player;
         region_ = region;
@@ -78,6 +79,7 @@ public:
     bool attackEntity(uint64_t id) override;
     bool containerOpen() const override;
     bool ownedContainerReady() const override;
+    bool adoptOpenContainer() override;
     bool openContainerAt(baritone::BlockPos pos) override;
     void closeOwnedContainer() override;
     void closeOpenContainer() override;
@@ -93,11 +95,14 @@ public:
     bool takeRepairOutput(const baritone::RepairPreview&) override;
     baritone::TransferState repairState() const override { return repairState_; }
     std::string repairError() const override { return repairError_; }
+    bool performEnchant(int option) override;
+    baritone::TransferState enchantState() const override { return enchantState_; }
+    std::string enchantError() const override { return enchantError_; }
     int effectAmplifier(std::string_view effect) const override;
     bool swapSlots(int slotA, int slotB) override;
     bool mergeInventorySlots(int slotA, int slotB, int count);
     bool inventoryMovePending() const override {
-        return !moves_.empty() || openingMove_.has_value() || transfer_.has_value() || craft_.has_value() || repair_.has_value() || tick_ - inventoryClosedAt_ < 4;
+        return !moves_.empty() || openingMove_.has_value() || transfer_.has_value() || craft_.has_value() || repair_.has_value() || enchant_.has_value() || tick_ - inventoryClosedAt_ < 4;
     }
     bool inventoryScreenPending() const {
         return openingMove_.has_value() || ownedInventory_ || tick_ - inventoryClosedAt_ < 4;
@@ -157,6 +162,10 @@ private:
     std::optional<Craft> craft_;
     struct Repair { std::map<int,int> responses; baritone::HotbarStack output; int before = 0; uint64_t sent = 0; };
     std::optional<Repair> repair_;
+    struct Enchant { std::map<int,int> responses; uint64_t sent = 0; };
+    std::optional<Enchant> enchant_;
+    baritone::TransferState enchantState_ = baritone::TransferState::Idle;
+    std::string enchantError_;
     baritone::TransferState repairState_ = baritone::TransferState::Idle;
     std::string repairError_;
     int matchingRepairOutputs(const baritone::HotbarStack&) const;
