@@ -1,66 +1,105 @@
 # Feature ideas
 
-Prioritized list of features that could be added to Baritone Bedrock next.
+Prioritized list of features that could be added to Baritone Bedrock next,
+taking into account what already exists (auto-eat, manual auto-tool, `#fish`,
+`#gather`, `#produce`, partial `#trade`/`#enchant`, elytra flight, schematic
+workspace, storage logistics, tasks/workflows...).
 Effort is a rough size estimate (S/M/L/XL); items marked **blocked** need a
 native function relocated in the current game dump first (see
 [NATIVE_MODULE_NOTES.md](NATIVE_MODULE_NOTES.md)).
 
-## P0 — finish what is already started
+## P0 — finish what is blocked
 
 | Feature | Why / notes | Effort |
 |---|---|---|
-| Enchanting execution (`#enchant`) | Item/lapis deposits are server-confirmed, but the option list only fills through the screen's packet path (cereal dispatch, packet id 146) and is cleared by the next recalculation. Locating that handler would let the bot pick and confirm an option (`enchantResult` is already profiled). | M (RE) |
-| Villager trade execution (`#trade`) | Discovery, offer deposits and restore work; execution needs offer selection plus the native trade action of the Trade2 controller, not yet located. Unblocks emerald/discount loops. | M (RE) |
-| Villager cure loop | Depends on trade execution: buy weakness/splash potions, cure a zombie villager, then trade at the discounted rates automatically. | M |
+| Finalize `#enchant` | Item/lapis deposits are server-confirmed, but the options list only fills through the screen's packet path (cereal dispatch, packet id 146) and is cleared by the next recalculation. Locating that handler unblocks automatic enchanting (`enchantResult` is already profiled). | M (RE) |
+| Finalize `#trade` | Discovery, offer deposits and restore work; execution needs offer selection plus the native trade action of the Trade2 controller, not yet located. Unblocks all automatic trading. | M (RE) |
+| Villager cure loop | Buy weakness/splash potions, cure a zombie villager, then trade at the discounted rates. Depends on trade execution. | M |
 
-## P1 — high-value gameplay
-
-| Feature | Why / notes | Effort |
-|---|---|---|
-| Auto-totem / offhand management | Automatically keep a totem (or shield/food) in the offhand and swap a spare in before the current one pops. Bedrock-priority survival feature. | S |
-| Shield block assist | Raise/lower the shield based on incoming projectiles/melee charge, respecting `manualAutoTool`-style user override. | S |
-| Ender-pearl movement | Optional movement for `#goto`/parkour: throw a pearl across gaps or up ledges when the normal route fails, with damage-aware landing checks. | M |
-| Death recovery | On respawn, offer (or auto-start) walking back to the `death` waypoint along the recorded return path, empty-handed if needed. | S |
-| `#follow entity` filters by name/baby | Entity identifiers are reliable again on 26.71; extend follow/breed/farm targeting with custom-name and baby/adult filters. | S |
-| Ice-boat highways | Boat movement on ice/water corridors as a pathfinding movement (`#vehicle` exists; add planned routes and dismount points). | M |
-| Riptide/trident boost | Use charged tridents for water/elevator shortcuts during travel, when carrying one. | M |
-
-## P1 — automation depth
+## P1 — survival & gameplay (big gain, reasonable effort)
 
 | Feature | Why / notes | Effort |
 |---|---|---|
-| Chained production queues | `#produce` chains already; a visible queue editor (panel) for multi-step workshop orders across stations and sessions. | M |
-| Storage category sorting | `#storage sort` exists; add named category maps (ores, food, wood...) per storage system with auto-label expectations. | S |
-| Breeder-pen upkeep | `#breed` + `#animals harvest` exist; add a looping pen manager (feed refill from storage, baby grow-out wait, harvest, deposit). | M |
-| Gentle/server-safe mode preset | One setting bundle (delays, no protected-zone edits, respect `protect`) for multiplayer servers that allow bots. | S |
+| Auto-totem / offhand management | Keep a totem in the offhand and swap a spare in before the current one pops; also shield/food offhand policies. | S |
+| Full death recovery | On respawn: return to the `death` waypoint, pick up the dropped items, re-equip the saved loadout. (The waypoint itself exists; the automated return loop does not.) | S |
+| Effect management | Drink milk to clear negative effects; self-buff fire resistance in the Nether, water breathing and night vision when useful. | S |
+| Auto-equipment | Wear the best available armor, replace worn pieces, and preferred mending order. Extends `#maintenance` (tools) to armor. | S |
+| Shield block assist | Raise/lower the shield against projectiles and melee threats, with manual override like `manualAutoTool`. | S |
+| Emergency escape | Get out of lava, drowning water, powder snow, cobwebs and off ledges (void) — a reflex layer above pathfinding. | M |
+| Ender-pearl movement | Throw a pearl across a gap or up a cliff when the normal route fails, with fall-damage-aware landing. | M |
+| Riptide / trident | Water shortcuts and bubble/elevator boosts with a charged trident during travel. | M |
+| Sleep & day cycle | Place/use a bed at night, manage respawn anchors in the Nether, and optionally wait for day instead of fighting the night. | S |
+| Advanced entity filters | `#follow`/`#breed`/`#farm` targeting by custom name, baby/adult, and distance. Entity identifiers are reliable again on 26.71. | S |
 
-## P2 — quality of life and parity gaps (see [PARITY.md](PARITY.md))
-
-| Feature | Why / notes | Effort |
-|---|---|---|
-| Native chat Tab completion | Java inserts completions into the chat box; here `#complete` is a command. Needs the Bedrock chat-screen hook. | M |
-| Cached-chunk ghost rendering | Translucent render of long-distance cache surfaces (`renderCachedChunks`/`cachedChunksOpacity` in Java) on a worker-built mesh. | L |
-| Flight diagnostics overlay | Draw steering/raycast checks and swept gliding hitboxes like Java; helps tune `#elytra`. | M |
-| Per-world settings profiles | Auto-load a named `#profile` per world/dimension instead of one global `settings.txt`. | S |
-| Control-panel command palette | Fuzzy search, history and argument hints in the panel (extends `#complete`). | M |
-| Path preview on the panel map | Show the planned route on the panel minimap before walking. | M |
-
-## P2 — pathfinding expansion
+## P1/P2 — automation & production
 
 | Feature | Why / notes | Effort |
 |---|---|---|
-| Minecart movement | Plan trips along registered `#rail` networks (board, ride, brake, dismount) as a first-class movement. | L |
-| Crawling/swim squeezes | Enter 1-block-high gaps (crawl) and tight water passages where Java Baritone gives up. | M |
-| Elevator planning | Bubble columns, scaffolding towers and trapdoor ladders as planned vertical shortcuts. | M |
+| Rules / triggers engine (`#rule`) | Link the modules: low health → eat/flee, full inventory → deposit, death → recover, night → sleep. Nothing currently binds the automations together. | M |
+| Craft from the storage network | `#craft`/`#produce` fetch ingredients from registered chests on their own, including the trips (partially there via `#gather`/`#produce` supply; generalize it). | M |
+| Complete stations | `#brew` (brewing stand), `#smith` (smithing table: netherite upgrades + armor trims), `#stonecut`, `#loom`, `#cartography` — same registered-station + confirmed-action pattern as `#smelt`/`#repair`. | M |
+| Farm loop | Plant → wait → harvest → deposit at chests → return, looping. Combines `#farm`, `#harvest` and `#storage`. | M |
+| Missing crops & farm actions | Nether wart, cocoa, berries, kelp, mushrooms, chorus, beehives/honey, shearing, milking, egg collection, composter automation. | M |
+| Breeding-pen management | Full pen loop: feed from stock, wait for babies to grow, harvest, deposit. Builds on `#breed`/`#animals`. | M |
+| Visible production queue | Multi-step queue editor in the control panel, persistent between sessions (extends `#task`/`#workflow`). | M |
+| Storage sorting by category | Named category maps (ores, food, wood...) with expected-slot auto-labels, on top of `#storage sort`. | S |
+| Farm collection loop | Pickup loop for items/XP around a zone, returning to the start point. | S |
+| Improved fishing | Catch handling after `#fish`: cook, sort and deposit catches automatically. | S |
 
-## P3 — larger projects
+## P2 — movement & pathfinding
 
 | Feature | Why / notes | Effort |
 |---|---|---|
-| Bedrock terrain prediction for elytra | Java's `elytraNetherSeed`/`elytraPredictTerrain` need a Bedrock generator; the solver currently replans from observed chunks. | XL |
-| Scriptable tasks | A small sandboxed scripting layer (Lua/Wren) exposing bot primitives, beyond the fixed `#task`/`#workflow` graphs. | XL |
-| Multi-bot coordination | Several game instances sharing goals/storage through the pipe protocol. | XL |
-| Structure training data | Learn per-server block costs (lag, protection denials) from `why` failure reasons to re-weight movements. | L |
+| Planned elevators | Bubble columns, scaffolding towers and trapdoor ladders as planned vertical shortcuts. | M |
+| Crawl / narrow water passages | Passages 1 block high and tight aquatic corridors. | M |
+| Ice boats | Dedicated boat movement along ice/water corridors with dismount points. | M |
+| Integrated minecarts | Use registered `#rail` networks as a first-class pathfinding movement (board, ride, brake, dismount). | L |
+| Mounts in the pathfinder | Ride horses/camels and striders in the Nether as planned movements. | L |
+| Multi-transport travel | One `#goto` that picks walk / boat / rail / portal / elytra per leg. | L |
+| Portal construction | Place and light a Nether portal at computed coordinates, with an obsidian/flint-and-steel kit. (Portal routing exists; building does not.) | M |
+| Elytra refuel & multi-stage flights | Resupply rockets from a chest/shulker mid-route and chain flight legs through waypoints. | S/M |
+| Bedrock terrain prediction for elytra | Generate Bedrock terrain to plan flights instead of replanning in flight (Java: `elytraNetherSeed`/`elytraPredictTerrain`). | XL |
+| Server/disconnect fallback | After a disconnect or crash, automatically resume the task checkpoint when back in game. | M/L |
+
+## P2 — schematics & building
+
+| Feature | Why / notes | Effort |
+|---|---|---|
+| Full textured ghost blocks | Real block models instead of flat PNG textures in the preview (`#ghostpack` is the current step). | L |
+| Multi-schematic projects | A queue/library of constructions, not just one active placement. | M |
+| Auto-supply during build | The builder fetches missing materials from registered chests and resumes, generalized beyond `#restock auto`. | M |
+| Earthworks commands | `#flatten`, `#staircase`, `#drain`, `#bridge`, `#tower` next to `#quarry`/`#tunnel`. | S/M |
+| Persistent history & rollback | `#history undo` saved between sessions, with a snapshot before large jobs. | M |
+
+## P2/P3 — interface, exploration, tooling
+
+| Feature | Why / notes | Effort |
+|---|---|---|
+| Native chat autocompletion | Tab completion inside the chat box instead of the `#complete` command only. | M |
+| Command palette in the panel | Fuzzy search, history and argument hints in the control panel. | M |
+| Path preview on the panel map | See the planned route before walking. | M |
+| Richer persistent map | Relief/heights, entity and structure markers, waypoint editing, click-to-go (extends `#mapgoto`). | M/L |
+| Per-world/dimension profiles | Automatically load a settings profile based on the world or dimension. | S |
+| Localization (i18n) | All bot messages are currently English; add French first. | S/M |
+| Macros & user aliases | Record and replay command sequences; user-defined command aliases. | S |
+| Flight diagnostic overlays | Swept elytra hitboxes and steering raycasts drawn in-world, like Java. | M |
+| Local API (WebSocket/CLI) | Drive the bot from external scripts, not only the panel. The internal pipe protocol exists; an external surface does not. | M |
+| Sandboxed scripting (Lua) | Beyond fixed `#task`/`#workflow` graphs: expose bot primitives to scripts. | XL |
+| Coordinated multi-bots | Several game instances sharing goals and storage through the pipe protocol. | XL |
+| Signature auto-update tooling | Semi-automatic profile regeneration helpers for each new Bedrock version (`profilecheck.py` is the manual base). | L |
+
+## Quick wins (start small)
+
+1. Auto-totem / offhand management
+2. Full death recovery
+3. Rules/triggers (`#rule`)
+4. Sleep & day cycle
+5. `#brew` and `#smith` stations
+6. Craft from registered chests
+7. Earthworks commands (`#flatten`, `#drain`, `#staircase`)
+8. Per-world profiles + French localization
+9. Farm loop with deposits
+10. Finalize `#enchant` / `#trade` (if the RE is feasible)
 
 ## Not planned
 
@@ -69,3 +108,6 @@ native function relocated in the current game dump first (see
   actions only.
 - Loading Java mod binaries (`#litematica`/`#schematica` are bridges to the
   built-in placement system, not the mods themselves).
+- A “gentle mode” is not in the quick wins because `#protect` zones plus
+  per-server discipline already cover server-safe play; it can be revisited
+  as a preset bundle (delays, no edits in protected zones).
