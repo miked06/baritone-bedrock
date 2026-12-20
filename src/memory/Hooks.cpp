@@ -11,6 +11,7 @@
 namespace hooks {
 
 std::atomic<int> g_activeCalls{0};
+std::atomic<bool> g_stopping{false};
 
 namespace {
 
@@ -55,20 +56,37 @@ bool create(std::string_view name, void* target, void* detour, void** original) 
     return true;
 }
 
-void shutdown() {
+bool stopping() { return g_stopping.load(std::memory_order_acquire); }
+
+void beginShutdown() {
+    if (g_stopping.exchange(true, std::memory_order_acq_rel)) return;  // already begun
     if (!g_initialized) return;
     MH_DisableHook(MH_ALL_HOOKS);
 
-    // A detour that started before the disable may still be running (e.g. a tick that is
-    // executing a command). Wait for all of them to return before the DLL is freed.
-    for (int i = 0; i < 200 && g_activeCalls.load() > 0; ++i) Sleep(10);
-    if (g_activeCalls.load() > 0) logger::warn("{} detours still running at unload", g_activeCalls.load());
-    Sleep(50);  // a caller may be between the trampoline and the guard
+    // A detour that started before the disable may still be running (e.g. a tick
+    // executing a command). Wait until none is running, with a short continuous
+    // quiescence so a caller between trampoline and guard cannot slip in later.
+    const ULONGLONG deadline = GetTickCount64() + 10000;
+    ULONGLONG zeroSince = 0;
+    while (GetTickCount64() < deadline) {
+        if (g_activeCalls.load() == 0) {
+            if (!zeroSince) zeroSince = GetTickCount64();
+            else if (GetTickCount64() - zeroSince >= 250) break;
+        } else {
+            zeroSince = 0;
+        }
+        Sleep(10);
+    }
+    if (g_activeCalls.load() > 0)
+        logger::warn("{} detours still running at unload", g_activeCalls.load());
+}
 
-    for (const Entry& hook : g_hooks) MH_RemoveHook(hook.target);
-    g_hooks.clear();
-    MH_Uninitialize();
-    g_initialized = false;
+void shutdown() {
+    // Soft unload: the DLL stays mapped, so MinHook trampolines must stay valid.
+    // beginShutdown() has already disabled the hooks and drained the detours;
+    // removing hooks / MH_Uninitialize here would free trampoline memory that a
+    // late game thread could still jump through (historical unload crashes).
+    beginShutdown();
 }
 
 }  // namespace hooks

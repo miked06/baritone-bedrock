@@ -508,7 +508,23 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
             if (hit && hit->pos == pos) break;
         }
     }
-    if (!hit || hit->pos != pos) { transferError_ = "No line of sight to the container"; return false; }
+    if (!hit || hit->pos != pos) {
+        // Anvil shapes are non-colliding for the classifier, so rays pass
+        // through them to the block underneath: a hit in the anvil column
+        // (the anvil itself or the block below) still identifies it — open
+        // it directly on its top face.
+        const bool anvilLike = name.find("anvil") != std::string::npos;
+        bool throughAnvil = false;
+        if (anvilLike) {
+            aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), {target.x, pos.y + 1.0, target.z}, rotation());
+            hit = baritone::rayTrace(blocks, eyePosition(), aim, blockReachDistance());
+            throughAnvil = hit && hit->pos.x == pos.x && hit->pos.z == pos.z && (hit->pos.y == pos.y || hit->pos.y == pos.y - 1);
+        }
+        if (!throughAnvil) { transferError_ = "No line of sight to the container"; return false; }
+        player_->gameMode()->buildBlock(toSdk(pos), sdk::Face::Up);
+        containerOpening_ = std::pair{pos, tick_}; containerClosing_ = false; transferError_.clear();
+        return true;
+    }
     player_->gameMode()->buildBlock(toSdk(pos), static_cast<sdk::Face>(hit->face));
     containerOpening_ = std::pair{pos, tick_}; containerClosing_ = false; transferError_.clear();
     return true;
@@ -581,6 +597,7 @@ std::vector<baritone::RecipeOption> GamePlayerContext::recipes(std::string_view 
     if (player_) for (auto& r:sdk::visibleRecipes(*player_,item)) result.push_back({std::move(r.collection),std::move(r.item),r.slot,r.count});
     return result;
 }
+bool GamePlayerContext::selectRecipeTab(int tab) { return player_ && sdk::selectRecipeTab(*player_, tab); }
 bool GamePlayerContext::craftRecipe(const baritone::RecipeOption& recipe) {
     if (!containerOpen() || inventoryMovePending()) return false;
     Craft pending;

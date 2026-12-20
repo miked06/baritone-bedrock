@@ -16,7 +16,7 @@ public:
 private:
     bool active_=false,waiting_=false,closing_=false,succeeded_=false;
     bool returnToStart_ = true;
-    int target_=0,ticks_=0,attempts_=0,recipeWait_=0;
+    int target_=0,ticks_=0,attempts_=0,recipeWait_=0,tabTry_=0;
     BlockPos station_,origin_;
     std::string item_,failure_;
 };

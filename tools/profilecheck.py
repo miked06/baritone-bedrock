@@ -17,7 +17,7 @@ def native_profiles():
     fields = ('craftingTable', 'craft', 'discard', 'recipeSelect', 'craftingSlotTap',
               'anvilTable', 'anvilPreview', 'anvilTake',
               'grindstoneTable', 'grindstonePreview', 'grindstoneTake',
-              'enchantTable', 'enchantResult', 'enchantRecalc', 'enchantRefresh',
+              'enchantTable', 'enchantResult', 'enchantRecalc', 'enchantRefresh', 'recipeTabSelect',
               'inventoryKey', 'scenePop', 'emptyStack', 'itemStackTable')
     profiles = {version: dict(zip(fields, (int(value.strip(), 16) for value in addresses.split(',')), strict=True))
                 for version, addresses in entries}
@@ -54,7 +54,7 @@ def check_profile(dump, image_base=None, package=None):
         actual = image.u64(table + index * 8) - base
         rows.append({'check': action, 'valid': actual == expected and image.section_of(actual) == '.text',
                      'expected_rva': hex(expected), 'actual_rva': hex(actual)})
-    prefix = bytes.fromhex('55 41 56 56 57 53 48 81 ec 90 00 00 00')
+    prefix = bytes.fromhex('56 57 53 48 81 ec 80 00 00 00 48 89 ce')
     rows.append({'check': 'inventory key handler' if values['inventoryKey'] else 'inventory key handler (not ported)',
                  'valid': not values['inventoryKey'] or image.bytes(values['inventoryKey'], len(prefix)) == prefix})
     scene_prefix = bytes.fromhex('55 48 83 ec 70 48 8d 6c 24 70')
@@ -68,6 +68,8 @@ def check_profile(dump, image_base=None, package=None):
                  'valid': image.bytes(values['enchantRecalc'], 19) == bytes.fromhex('55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec b8 0b 00 00')})
     rows.append({'check': 'enchant refresh handler',
                  'valid': image.bytes(values['enchantRefresh'], 20) == bytes.fromhex('55 56 57 48 83 ec 50 48 8d 6c 24 50 48 c7 45 f8 fe ff ff ff')})
+    rows.append({'check': 'recipe tab select handler',
+                 'valid': image.bytes(values['recipeTabSelect'], 16) == bytes.fromhex('55 41 57 41 56 56 57 53 48 83 ec 58 48 8d 6c 24')})
     empty = values['emptyStack']
     rows.append({'check': 'canonical empty stack', 'valid': image.u64(empty) - base == values['itemStackTable'] and
                  image.u64(empty + 8) == 0 and image.u64(empty + 16) == 0 and image.u8(empty + 0x22) == 0})

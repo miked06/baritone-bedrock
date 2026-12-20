@@ -255,25 +255,110 @@ bool canReturnCraftGrid(const Models& models, const Inventory& inventory) {
 }
 
 void* craftingScreenController(void* manager) {
-    constexpr std::ptrdiff_t sceneView = 0x40, viewController = 0x40, elementSize = 32, elementScene = 8;
+    if (!manager || !mem::isReadable(manager, sizeof(void*))) return nullptr;
     auto* client = ClientInstance::get();
     auto* stack = client ? mem::member<void*>(client, offsets::ClientInstance_sceneStack) : nullptr;
-    if (!mem::isReadable(stack, 0x40)) return nullptr;
-    const auto begin = mem::member<uintptr_t>(stack, 0x20);
-    const auto end = mem::member<uintptr_t>(stack, 0x28);
-    if (!begin || end <= begin) return nullptr;
-    const auto bytes = end - begin;
-    if (bytes % elementSize || bytes > elementSize * 32 ||
-        !mem::isReadable(reinterpret_cast<const void*>(begin), bytes)) return nullptr;
-    for (auto element = end; element != begin;) {
-        element -= elementSize;
-        auto* scene = mem::member<void*>(reinterpret_cast<const void*>(element), elementScene);
-        if (!mem::isReadable(scene, sceneView + sizeof(void*))) continue;
-        auto* view = mem::member<void*>(scene, sceneView);
-        if (!mem::isReadable(view, viewController + sizeof(void*))) continue;
-        auto* control = mem::member<void*>(view, viewController);
-        if (mem::isReadable(control, kRecipeSelectionFlag + 1) &&
-            mem::member<void*>(control, 0x12E0) == manager) return control;
+    if (!mem::isReadable(stack, 0x90)) return nullptr;
+
+    const auto isScreenController = [manager](const void* control) {
+        return control && mem::isReadable(control, 0x12E0 + sizeof(void*)) &&
+               mem::member<void*>(control, 0x12E0) == manager &&
+               mem::isReadable(control, kRecipeSelectionFlag + 1);
+    };
+
+    struct Layout {
+        std::ptrdiff_t vector = 0x20, elementScene = 8, sceneView = 0x40, viewController = 0x40;
+        std::size_t stride = 32;
+        bool valid = false;
+    };
+    static Layout cached;
+
+    const auto probe = [&stack, &isScreenController](const Layout& layout) -> void* {
+        const auto begin = mem::member<uintptr_t>(stack, layout.vector);
+        const auto end = mem::member<uintptr_t>(stack, layout.vector + sizeof(void*));
+        if (!begin || end <= begin) return nullptr;
+        const auto bytes = end - begin;
+        if (bytes % layout.stride || bytes > layout.stride * 32 ||
+            !mem::isReadable(reinterpret_cast<const void*>(begin), bytes)) return nullptr;
+        for (auto element = end; element != begin;) {
+            element -= layout.stride;
+            const auto* entry = reinterpret_cast<const void*>(element);
+            auto* scene = mem::member<void*>(entry, layout.elementScene);
+            struct Scene { const void* object; std::ptrdiff_t viewOffset; };
+            const Scene candidates[] = {{entry, layout.elementScene}, {scene, layout.sceneView}};
+            for (const auto& [object, viewOffset] : candidates) {
+                if (!object || !isScreenController(object)) continue;
+                if (viewOffset == layout.elementScene && object == entry) continue;
+                return const_cast<void*>(object);
+            }
+            if (!mem::isReadable(scene, layout.sceneView + sizeof(void*))) continue;
+            auto* view = mem::member<void*>(scene, layout.sceneView);
+            if (isScreenController(view)) return view;
+            if (!mem::isReadable(view, layout.viewController + sizeof(void*))) continue;
+            auto* control = mem::member<void*>(view, layout.viewController);
+            if (isScreenController(control)) return control;
+        }
+        return nullptr;
+    };
+
+    if (cached.valid) {
+        if (auto* found = probe(cached)) return found;
+        cached.valid = false;
+    }
+
+    // 26.71 kept the SceneStack vector (begin/end at +0x20/+0x28, 32-byte
+    // entries, scene at +8), but the scene->view and view->controller
+    // offsets moved. Walk the actual pointers stored in those objects and
+    // validate each candidate strictly: the crafting screen controller is
+    // the object that references this container manager at +0x12E0.
+    static constexpr std::ptrdiff_t vectorOffsets[] = {0x20, 0x28, 0x18, 0x30, 0x10, 0x38, 0x40};
+    static constexpr std::size_t strides[] = {32, 40, 24, 16, 48, 56, 64, 8};
+    static constexpr std::ptrdiff_t elementScenes[] = {8, 0, 16, 24};
+    static constexpr std::ptrdiff_t sceneViews[] = {0x40, 0x48, 0x50, 0x58, 0x38, 0x30, 0x28, 0x20, 0x18, 0x10, 0x08, 0x00};
+    static constexpr std::ptrdiff_t viewControllers[] = {0x40, 0x48, 0x50, 0x58, 0x38, 0x30, 0x28, 0x20, 0x18, 0x10, 0x08, 0x00};
+
+    for (const auto vector : vectorOffsets) {
+        if (!mem::isReadable(static_cast<const uint8_t*>(stack) + vector, 2 * sizeof(void*))) continue;
+        const auto begin = mem::member<uintptr_t>(stack, vector);
+        const auto end = mem::member<uintptr_t>(stack, vector + sizeof(void*));
+        if (!begin || end <= begin) continue;
+        const auto bytes = end - begin;
+        if (bytes > 32 * 64 || !mem::isReadable(reinterpret_cast<const void*>(begin), bytes)) continue;
+        for (const auto stride : strides) {
+            if (bytes % stride || bytes / stride > 32) continue;
+            for (const auto elementScene : elementScenes) {
+                if (elementScene + sizeof(void*) > static_cast<std::ptrdiff_t>(stride)) continue;
+                Layout layout{vector, elementScene, 0x40, 0x40, stride, true};
+                for (auto element = end; element != begin;) {
+                    element -= stride;
+                    const auto* entry = reinterpret_cast<const void*>(element);
+                    auto* scene = mem::member<void*>(entry, elementScene);
+                    if (isScreenController(entry)) { cached = layout; return const_cast<void*>(entry); }
+                    if (isScreenController(scene)) { cached = layout; return scene; }
+                    if (!mem::isReadable(scene, 0x60)) continue;
+                    for (const auto sceneView : sceneViews) {
+                        auto* view = mem::member<void*>(scene, sceneView);
+                        if (isScreenController(view)) { layout.sceneView = sceneView; cached = layout; return view; }
+                        if (!mem::isReadable(view, 0x60)) continue;
+                        if (isScreenController(view)) return view;
+                        for (const auto viewController : viewControllers) {
+                            auto* control = mem::member<void*>(view, viewController);
+                            if (!isScreenController(control)) continue;
+                            layout.sceneView = sceneView;
+                            layout.viewController = viewController;
+                            cached = layout;
+                            static bool logged = false;
+                            if (!logged) {
+                                logged = true;
+                                logger::debug("recipe screen layout: vector=0x{:X} stride={} elementScene=0x{:X} sceneView=0x{:X} viewController=0x{:X}",
+                                              vector, stride, elementScene, sceneView, viewController);
+                            }
+                            return control;
+                        }
+                    }
+                }
+            }
+        }
     }
     return nullptr;
 }
@@ -285,6 +370,19 @@ CraftDispatch craftTap(void* control, const Slot& target, const Slot& source, st
     if (result.requests.empty()) result.error = error;
     return result;
 }
+}
+
+bool selectRecipeTab(LocalPlayer& player, int tab) {
+    // The screen controller references the CraftingContainerManagerController
+    // (the object controller() finds in the manager callbacks), not the
+    // container-manager model itself.
+    auto* control = controller(player);
+    if (!control || tab < 1 || tab > 5) return false;
+    auto* screen = craftingScreenController(control);
+    if (!screen) return false;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    reinterpret_cast<void(*)(void*, int, bool)>(base + gameversion::profile().recipeTabSelect)(screen, tab, false);
+    return true;
 }
 
 CraftDispatch prepareCraftRecipe(LocalPlayer& player, const RecipeChoice& recipe) {

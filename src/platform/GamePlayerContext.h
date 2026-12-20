@@ -89,6 +89,7 @@ public:
     std::string transferError() const override { return transferError_; }
     std::vector<baritone::RecipeOption> recipes(std::string_view item = {}) const override;
     bool craftRecipe(const baritone::RecipeOption&) override;
+    bool selectRecipeTab(int tab) override;
     baritone::TransferState craftState() const override { return craftState_; }
     std::string craftError() const override { return craftError_; }
     baritone::RepairPreview repairPreview() const override;

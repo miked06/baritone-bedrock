@@ -132,6 +132,7 @@ public:
     virtual std::string transferError() const { return {}; }
     virtual std::vector<RecipeOption> recipes(std::string_view = {}) const { return {}; }
     virtual bool craftRecipe(const RecipeOption&) { return false; }
+    virtual bool selectRecipeTab(int /*tab*/) { return false; }
     virtual TransferState craftState() const { return TransferState::Idle; }
     virtual std::string craftError() const { return {}; }
     virtual RepairPreview repairPreview() const { return {}; }

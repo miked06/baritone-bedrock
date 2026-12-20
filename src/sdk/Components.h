@@ -47,6 +47,11 @@ struct ActorDefinitionIdentifier {
         std::string str;
         const void* lastMatch;
     } canonicalName;
+    // 26.71: the game component is 8 bytes larger than this field layout
+    // (measured live: EnTT element pointers drift by 8 bytes per index).
+    // Without the trailing qword our sizeof mismatches the game's storage
+    // stride and try_get() lands mid-component for most actors.
+    uint64_t trailingPad = 0;
 };
 
 struct ActorDefinitionIdentifierComponent : GameComponent {

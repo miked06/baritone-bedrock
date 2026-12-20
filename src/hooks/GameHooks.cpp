@@ -39,6 +39,7 @@ SubTickFn g_subTick = nullptr;
 
 void __fastcall subTick(void* level) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_subTick(level); return; }
     sdk::g_tickLevel = static_cast<sdk::Level*>(level);
     safe::run("tick", [level] { Bot::get().onTick(level); });
     safe::run("manual tool restore", [] { tickManualToolRestore(); });
@@ -51,6 +52,7 @@ UpdateFn g_update = nullptr;
 
 void __fastcall update(void* game) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_update(game); return; }
     perf::markFrame();
     perf::Scope timing(perf::Metric::GameUpdate);
     g_updateThread = GetCurrentThreadId();
@@ -65,6 +67,7 @@ RenderLevelFn g_renderLevel = nullptr;
 
 void __fastcall renderLevel(sdk::LevelRenderer* renderer, sdk::ScreenContext* screen, void* unk) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_renderLevel(renderer, screen, unk); return; }
     g_renderLevel(renderer, screen, unk);
     safe::run("render", [&] { platform::PathRenderer::get().render(renderer, screen); });
 }
@@ -77,6 +80,7 @@ UpdatePlayerFn g_updatePlayer = nullptr;
 
 void __fastcall updatePlayer(sdk::CameraComponent* camera, void* a, void* b) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_updatePlayer(camera, a, b); return; }
     std::optional<Bot::LookTarget> target;
     safe::run("look", [&] { target = Bot::get().rotationTarget(); });
     if (!target) {
@@ -107,6 +111,10 @@ void __fastcall inputTick(uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4
                           uintptr_t a7, uintptr_t a8, uintptr_t a9, uintptr_t a10, uintptr_t a11, uintptr_t a12,
                           uintptr_t a13, uintptr_t a14, uintptr_t a15, uintptr_t a16, uintptr_t a17, uintptr_t a18) {
     hooks::Guard guard;
+    if (hooks::stopping()) {
+        g_inputTick(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18);
+        return;
+    }
     sdk::MoveInputComponent* input = nullptr;
     safe::run("input (before)", [&] {
         input = localMoveInput();
@@ -122,6 +130,7 @@ SendChatFn g_sendChat = nullptr;
 
 bool __fastcall sendChat(void* model, std::string& message) {
     hooks::Guard guard;
+    if (hooks::stopping()) return g_sendChat(model, message);
     // every message goes through the bot: the prefix setting, chatControl (Java
     // ExampleBaritoneControl); a message it used is not sent
     bool used = false;
@@ -138,12 +147,14 @@ using AddActionFn = void(__fastcall*)(void*,void**);
 AddActionFn g_addAction = nullptr;
 void __fastcall addAction(void* manager,void** owned) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_addAction(manager, owned); return; }
     safe::run("craft request capture",[&] { if (owned && *owned) sdk::captureRecipeAction(manager,*owned); });
     g_addAction(manager,owned);
 }
 
 void __fastcall handleResponse(void* manager, const void* responses) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_handleResponse(manager, responses); return; }
     safe::run("item response", [&] {
         // std::vector<ItemStackResponseInfo>, 0x30 bytes each: result, request id at +0x10
         auto first = *reinterpret_cast<const uint8_t* const*>(responses);
@@ -183,6 +194,7 @@ std::deque<SelectionClick> g_selectionClicks;
 void __fastcall feedMouse(void* device, char button, char state, short x, short y, short dx, short dy,
                           unsigned int extra, bool forceMotionless) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_feed(device, button, state, x, y, dx, dy, extra, forceMotionless); return; }
     bool consumed = false;
     safe::run("click selection input", [&] {
         if (g_captureSelection && button != 0)
@@ -218,6 +230,7 @@ bool targetingBlock() {
 
 bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
     hooks::Guard guard;
+    if (hooks::stopping()) return g_mouseInput(a1, a2, a3);
     // Feed bot clicks BEFORE the original poll: the game drains/processes the
     // device queue inside handleMouseInput, so events fed after it returns are
     // discarded on the next call instead of being consumed (fireworks while
@@ -272,6 +285,7 @@ ContinueDestroyFn g_origContinueDestroy = nullptr;
 StopDestroyFn g_origStopDestroy = nullptr;
 void** g_gameModeVt = nullptr;
 bool g_gameModeHooked = false;
+std::atomic<bool> g_unloading{false};
 
 struct ManualToolState {
     bool active = false;
@@ -303,6 +317,7 @@ void restoreGameModeVtable() {
 }
 
 void ensureGameModeHooks() {
+    if (g_unloading.load()) return;  // never re-patch the vtable while stopping (the game may be inside a detour)
     auto* client = sdk::ClientInstance::get();
     auto* player = client ? client->localPlayer() : nullptr;
     if (!player) return;
@@ -384,6 +399,7 @@ void applyManualTool(const baritone::BlockPos& pos, bool isStart) {
 
 bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, bool& hasDestroyed) {
     hooks::Guard guard;
+    if (hooks::stopping()) return g_origStartDestroy(self, pos, face, hasDestroyed);
     safe::run("manual auto tool (start)", [&] {
         if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, true);
     });
@@ -393,6 +409,7 @@ bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t 
 bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, const sdk::Vec3& playerPos,
                                      bool& hasDestroyed) {
     hooks::Guard guard;
+    if (hooks::stopping()) return g_origContinueDestroy(self, pos, face, playerPos, hasDestroyed);
     safe::run("manual auto tool (continue)", [&] {
         if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, false);
     });
@@ -401,6 +418,7 @@ bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8
 
 void __fastcall stopDestroyBlock(void* self, const sdk::BlockPos& pos) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_origStopDestroy(self, pos); return; }
     safe::run("manual auto tool (stop)", [&] {
         if (g_manualTool.active && !g_manualTool.userOverride &&
             baritone::Settings::get().manualAutoToolSwitchBack && manualToolAllowed())
@@ -448,6 +466,7 @@ std::optional<SelectionClick> pollSelectionClick() {
 }
 
 void uninstallGameModeHooks() {
+    g_unloading.store(true);
     restoreGameModeVtable();
     g_manualTool = {};
 }

@@ -65,6 +65,7 @@ bool Bot::start() {
 
 void Bot::stop() {
     gamehooks::uninstallGameModeHooks();
+    logger::info("unload stage: game mode vtable hooks restored");
     lookingHud_.shutdown();
     if (gather_) gather_->stop();
     {
@@ -74,16 +75,20 @@ void Bot::stop() {
     }
     watchdog::stop();
     devpipe::stop();
+    logger::info("unload stage: pipe and watchdog stopped");
     notify::shutdown();
     cancelAll();
+    logger::info("unload stage: tasks cancelled");
     if(constructionJournal_.valid()) {
         try{constructionJournal_.get();}catch(const std::exception& error){logger::error("Construction checkpoint failed during shutdown: {}",error.what());}
     }
     taskWriter_.wait();
     schematicLoad_.wait();
     updateFocusOverride(false);
+    logger::info("unload stage: journals written");
     platform::PathRenderer::get().shutdown();
     if (baritone_) baritone_->shutdown();
+    logger::info("unload stage: baritone shut down");
 }
 
 int Bot::loadSettings() {
