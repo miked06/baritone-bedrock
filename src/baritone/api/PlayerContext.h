@@ -141,6 +141,9 @@ public:
     virtual std::string repairError() const { return {}; }
     // Runs the open enchanting table's native option handler (option 1..3).
     virtual bool performEnchant(int /*option*/) { return false; }
+    virtual int enchantOptionCount() { return -1; }
+    virtual bool setEnchantOptionHold(bool /*hold*/) { return false; }
+    virtual bool tapEnchantDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
     virtual TransferState enchantState() const { return TransferState::Idle; }
     virtual std::string enchantError() const { return {}; }
     // Amplifier (0 = level I) of an active effect ("haste", "mining_fatigue"), -1 if none.

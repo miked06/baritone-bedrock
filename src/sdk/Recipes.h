@@ -18,4 +18,37 @@ std::vector<int> takeWorkstationOutput(LocalPlayer& player, const WorkstationPre
 // Runs the enchanting table's native option handler (0-based option); returns
 // the request ids it emitted (empty if the option is unavailable right now).
 std::vector<int> enchantAtTable(LocalPlayer& player, int option);
+// Number of options in the enchanting model's server-provided list (-1 when
+// the model is unavailable). The list is filled by the EnchantOptions packet
+// and cleared by the screen tick's recalculation unless held (below).
+int enchantOptionCount(LocalPlayer& player);
+// While enabled, the recalculateOptions detour flips the recalculation
+// guards (gate object byte +0x238 and model vtable slot 20) only for the
+// duration of each recalculateOptions call, so it takes its no-op branch and
+// preserves the server-provided option list. The bytes are never held across
+// ticks (that crashes the game in an unrelated tick path). Release with
+// hold=false before calling enchantAtTable. Both calls are idempotent.
+bool setEnchantOptionsHold(LocalPlayer& player, bool hold);
+// Deposits via the enchanting controller's screen-path handlePlaceAll
+// (vtable slot 11) instead of a raw ItemStackRequest transfer. Only the
+// screen path makes the server generate and send its EnchantOptions list.
+// Returns the captured request ids (empty when no request was sent).
+std::vector<int> enchantTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                   const std::string& dstCollection, int dstIndex, int count);
+bool enchantOptionsPreserve();
+
+// RAII guard used by the recalculateOptions detour: flips both guards for
+// the guarded call and restores them afterwards. Inert when the model chain
+// or the vtable slot does not match the 26.71 measurements.
+struct EnchantRecalcGuard {
+    uint8_t* gate = nullptr;
+    uint8_t gateSaved = 0;
+    void** vt = nullptr;
+    void* origSlot20 = nullptr;
+    bool active = false;
+    explicit EnchantRecalcGuard(const void* model);
+    ~EnchantRecalcGuard();
+    EnchantRecalcGuard(const EnchantRecalcGuard&) = delete;
+    EnchantRecalcGuard& operator=(const EnchantRecalcGuard&) = delete;
+};
 }

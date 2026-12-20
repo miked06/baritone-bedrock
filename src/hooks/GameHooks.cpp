@@ -12,6 +12,7 @@
 #include "baritone/Settings.h"
 #include "baritone/world/BlockStateInterface.h"
 #include "core/Bot.h"
+#include "core/GameVersion.h"
 #include "core/Log.h"
 #include "core/Perf.h"
 #include "core/Safe.h"
@@ -269,6 +270,25 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
     return g_mouseInput(a1, a2, a3);
 }
 
+// ---- EnchantingContainerManagerModel::recalculateOptions: while the bot is
+// waiting for the server-provided option list, flip the recalculation guards
+// for the duration of this call only, so the no-op branch preserves the list
+// instead of clearing it (or replacing it with a locally computed one, which
+// the server refuses). See sdk::EnchantRecalcGuard.
+using EnchantRecalcFn = void(__fastcall*)(void*);
+EnchantRecalcFn g_enchantRecalc = nullptr;
+
+void __fastcall enchantRecalculate(void* model) {
+    hooks::Guard guard;
+    if (hooks::stopping()) { g_enchantRecalc(model); return; }
+    if (sdk::enchantOptionsPreserve()) {
+        sdk::EnchantRecalcGuard recalcGuard(model);
+        g_enchantRecalc(model);
+        return;
+    }
+    g_enchantRecalc(model);
+}
+
 // ---- manualAutoTool: swap the GameMode vtable destroy entries so a manual mine
 // switches to the fastest hotbar tool before the game starts breaking. A vtable
 // slot is data, so MinHook cannot detour it: the entries are replaced directly
@@ -500,6 +520,9 @@ bool install() {
                         &updatePlayer, &g_updatePlayer);
     ok &= hooks::create("LevelRenderer::renderLevel", sigs::LevelRenderer_renderLevel.address, &renderLevel,
                         &g_renderLevel);
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    ok &= hooks::create("EnchantingContainerManagerModel::recalculateOptions",
+                        base + gameversion::profile().enchantRecalc, &enchantRecalculate, &g_enchantRecalc);
     return ok;
 }
 

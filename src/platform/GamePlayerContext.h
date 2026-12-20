@@ -97,6 +97,9 @@ public:
     baritone::TransferState repairState() const override { return repairState_; }
     std::string repairError() const override { return repairError_; }
     bool performEnchant(int option) override;
+    int enchantOptionCount() override;
+    bool setEnchantOptionHold(bool hold) override;
+    bool tapEnchantDeposit(int inventorySlot, const std::string& dstCollection, int count) override;
     baritone::TransferState enchantState() const override { return enchantState_; }
     std::string enchantError() const override { return enchantError_; }
     int effectAmplifier(std::string_view effect) const override;

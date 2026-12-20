@@ -6,6 +6,7 @@
 #include <Windows.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <unordered_map>
@@ -132,9 +133,10 @@ std::vector<int> enchantAtTable(LocalPlayer& player, int option) {
         return (begin && end && end >= begin) ? static_cast<int>((end - begin) / 128) : -1;
     };
     if (countOptions() == 0) {
-        // The game refreshes options through its registered callback when the
-        // input changes in the UI; a raw transfer bypasses it, so invoke the
-        // same callback (holder+controller, model) to fill the option list.
+        // Fallback only: the normal flow holds the recalculation guards (see
+        // setEnchantOptionsHold) so the server-provided list survives until
+        // enchantResult below. A locally recomputed list is refused by the
+        // server (FailedToEnchant), so do not flip recalc branches here.
         struct RefreshHolder { void* pad; void* controller; };
         RefreshHolder holder{nullptr, control};
         reinterpret_cast<void(*)(void*, void*)>(base + gameversion::profile().enchantRefresh)(&holder, const_cast<void*>(model));
@@ -146,6 +148,94 @@ std::vector<int> enchantAtTable(LocalPlayer& player, int option) {
     reinterpret_cast<void(*)(void*, int)>(base + gameversion::profile().enchantResult)(control, option);
     return ids;
 }
+std::vector<int> enchantTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                   const std::string& dstCollection, int dstIndex, int count) {
+    std::vector<int> ids;
+    if (captured || count < 1) return ids;
+    auto* control = enchantingController(player); if (!control) return ids;
+    // SelectedSlotInfo { SlotData const& slot; int progressiveTake; }
+    Slot source{srcCollection, srcIndex};
+    Slot dst{dstCollection, dstIndex};
+    struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
+    SelectedSlotInfo selected{&source, count, 0};
+    CaptureScope scope(ids);
+    // EnchantingContainerManagerController::handlePlaceAll override (vtable
+    // slot 11 on 26.71): routes the enchanting-input collection through the
+    // special place path, everything else through the base implementation.
+    mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    return ids;
+}
+
+int enchantOptionCount(LocalPlayer& player) {
+    auto* control = enchantingController(player); if (!control) return -1;
+    const auto* model = mem::member<const void*>(control, 0xB8);
+    if (!mem::isReadable(model, 0x1A8)) return -1;
+    const auto* begin = mem::member<const uint8_t*>(model, 0x198);
+    const auto* end = mem::member<const uint8_t*>(model, 0x1A0);
+    if (!begin && !end) return 0;
+    if (!begin || !end || end < begin || (end - begin) % 128) return -1;
+    return static_cast<int>((end - begin) / 128);
+}
+
+namespace {
+bool __fastcall enchantAuthStub(void*) { return false; }
+
+std::atomic<bool> g_enchantPreserve{false};
+
+bool patchVtableSlot20(void** vt, void* fn) {
+    DWORD oldProtection = 0;
+    if (!VirtualProtect(&vt[20], sizeof(void*), PAGE_READWRITE, &oldProtection)) return false;
+    vt[20] = fn;
+    DWORD ignored = 0;
+    VirtualProtect(&vt[20], sizeof(void*), oldProtection, &ignored);
+    return true;
+}
+}  // namespace
+
+bool setEnchantOptionsHold(LocalPlayer&, bool hold) {
+    g_enchantPreserve.store(hold, std::memory_order_release);
+    return true;
+}
+
+bool enchantOptionsPreserve() { return g_enchantPreserve.load(std::memory_order_acquire); }
+
+EnchantRecalcGuard::EnchantRecalcGuard(const void* model) {
+    if (!model || !mem::isReadable(model, 0x31)) return;
+    const auto* playerObj = mem::member<const void*>(model, 0x30);
+    if (!playerObj || !mem::isReadable(playerObj, 0x208)) return;
+    const auto* gateObj = mem::member<const void*>(playerObj, 0x200);
+    if (!gateObj || !mem::isReadable(gateObj, 0x239) || !mem::isReadable(model, sizeof(void*))) return;
+    void** vt = mem::vtable(model);
+    if (!vt || !mem::isReadable(vt, 21 * sizeof(void*))) return;
+    // 26.71 measured: model vtable slot 20 is the recalculation guard that
+    // forwards to ItemStackNetManager::isEnabled (RVA 0x7E74520). The guard
+    // bytes must only be flipped for the duration of the recalculateOptions
+    // call itself: holding the gate byte at 0 across ticks crashes the game
+    // in an unrelated tick path, and holding the net-manager byte breaks
+    // request handling. Verify the original target before patching.
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (reinterpret_cast<uintptr_t>(vt[20]) != base + 0x7E74520) return;
+    gate = reinterpret_cast<uint8_t*>(const_cast<uint8_t*>(static_cast<const uint8_t*>(gateObj)) + 0x238);
+    gateSaved = *gate;
+    *gate = 0;
+    this->vt = vt;
+    origSlot20 = vt[20];
+    if (!patchVtableSlot20(vt, reinterpret_cast<void*>(&enchantAuthStub))) {
+        *gate = gateSaved;
+        gate = nullptr;
+        this->vt = nullptr;
+        origSlot20 = nullptr;
+        return;
+    }
+    active = true;
+}
+
+EnchantRecalcGuard::~EnchantRecalcGuard() {
+    if (!active) return;
+    if (vt && origSlot20) patchVtableSlot20(vt, origSlot20);
+    if (gate) *gate = gateSaved;
+}
+
 std::vector<RecipeChoice> visibleRecipes(LocalPlayer& player,std::string_view item) {
     std::vector<RecipeChoice> result;
     std::unordered_set<std::string> seen;

@@ -12,7 +12,7 @@ native function relocated in the current game dump first (see
 
 | Feature | Why / notes | Effort |
 |---|---|---|
-| Finalize `#enchant` | Item/lapis deposits are server-confirmed, but the options list only fills through the screen's packet path (cereal dispatch, packet id 146) and is cleared by the next recalculation. Locating that handler unblocks automatic enchanting (`enchantResult` is already profiled). | M (RE) |
+| ~~Finalize `#enchant`~~ **Done (2026-12-20)** | Screen-path tap deposits (`handlePlaceAll` vt11) make the server send its option list; a guarded `recalculateOptions` detour preserves it until `enchantResult`. Options 1-3 verified live. See [NATIVE_MODULE_NOTES.md](NATIVE_MODULE_NOTES.md). | M (RE) |
 | Finalize `#trade` | Discovery, offer deposits and restore work; execution needs offer selection plus the native trade action of the Trade2 controller, not yet located. Unblocks all automatic trading. | M (RE) |
 | Villager cure loop | Buy weakness/splash potions, cure a zombie villager, then trade at the discounted rates. Depends on trade execution. | M |
 

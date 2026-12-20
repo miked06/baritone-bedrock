@@ -645,6 +645,26 @@ bool GamePlayerContext::takeRepairOutput(const baritone::RepairPreview& expected
     for (int id : ids) pending.responses.emplace(id, -1);
     repair_ = std::move(pending); repairState_ = baritone::TransferState::Pending; repairError_.clear(); return true;
 }
+int GamePlayerContext::enchantOptionCount() { return player_ ? sdk::enchantOptionCount(*player_) : -1; }
+bool GamePlayerContext::setEnchantOptionHold(bool hold) { return player_ && sdk::setEnchantOptionsHold(*player_, hold); }
+bool GamePlayerContext::tapEnchantDeposit(int inventorySlot, const std::string& dstCollection, int count) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 || count < 1)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to)) || count > from->count()) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::enchantTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                            inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                            dstCollection, 0, count);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
 bool GamePlayerContext::performEnchant(int option) {
     if (!ownedContainerReady() || inventoryMovePending() || option < 1 || option > 3) return false;
     const auto ids = sdk::enchantAtTable(*player_, option - 1);
