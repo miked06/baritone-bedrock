@@ -18,6 +18,8 @@ You can also type a setting name directly: `#allowBreak false` is the same as `#
 - [Building and selections](#building-and-selections)
 - [Elytra](#elytra)
 - [Exploring and farming](#exploring-and-farming)
+- [Production, stations and storage](#production-stations-and-storage)
+- [Automation](#automation)
 - [Waypoints](#waypoints)
 - [Long-distance cache](#long-distance-cache)
 - [Control](#control)
@@ -49,6 +51,9 @@ You can also type a setting name directly: `#allowBreak false` is the same as `#
 | `#rail inspect <name>` / `#rail inspect x y z` | Check whether a rail can brake a cart and provide safe dismount space. |
 | `#rail route <from> <to>` | Check the connected rails and the destination platform. |
 | `#rail go <from> <to>` / `#rail status` | Board a passenger minecart near the departure station and ride to a prepared braking platform. See [rail setup and validation](WINDOWS_NEXT.md#minecart-routes). |
+| `#portal <add\|remove\|link\|unlink\|list\|route\|go\|scale>` | Register dimension links (overworld/nether/end), plan a route through them and walk to the next portal. |
+| `#vehicle board boat\|horse`, `#vehicle goto boat\|horse x y z`, `#vehicle dismount` | Ride a boat or a saddled adult mount across wide water/ground corridors. |
+| `#mapgoto world_key dimension x z` | Navigate to a point picked on the control panel map (the world and dimension are checked first). |
 
 **Examples**
 
@@ -73,6 +78,8 @@ withdraws supplies and recovers it in Survival. See [portable shulker setup](WIN
 | `#tunnel <height> <width> <depth>` | Clear a box of that size in front of you, using the builder. |
 | `#blacklist` | During `#goto <block>` or `#mine`: ignore the closest target. |
 | `#find <block> [block...]` | List the known positions of these blocks. |
+| `#mining <plan\|start> <vein\|tunnel\|branch> [objectiveBlock]` | Survey, then excavate a bounded mining layout inside the current selection. `plan` reports cells to break without touching anything. |
+| `#quarry plan\|start [lights]\|status\|unload location\|unload off` | Excavate the selection top-down, layer by layer, preserving a perimeter access ramp. Selections below 5×5 or on sloped/wet terrain are refused by the preflight. |
 
 `#mine` understands ore families:
 
@@ -96,7 +103,7 @@ When nothing matching is known and the blocks are found on the surface (logs, sa
 |---|---|
 | `#build` | List the files in the `schematics` folder. |
 | `#build <file> [x y z]` | Build a schematic at your position, or at `x y z`. |
-| `#schematic load <file> [x y z]` | Preview a file without building. Quote filenames containing spaces. Aliases: `schem`, `blueprint`. |
+| `#schematic load <file> [x y z]` | Preview a file without building. Quote filenames containing spaces. Aliases: `#schem`, `#blueprint`. |
 | `#schematic list [page]` / `#schematic info` | List supported files / inspect the loaded placement. |
 | `#schematic move x y z` / `#schematic move here` | Move relative to the current placement with `~`, or place it at your feet. |
 | `#schematic rotate <degrees>` / `#schematic mirror <none\|x\|z>` | Set the placement's rotation (multiples of 90) / reflected axis. |
@@ -104,6 +111,16 @@ When nothing matching is known and the blocks are found on the surface (logs, sa
 | `#schematic preview <on\|off>` / `#schematic materials [page]` | Toggle the ghost / count material block positions. |
 | `#schematic build` / `#schematic clear` | Build the previewed placement / stop and unload it. |
 | `#schematica` / `#litematica` | Build the loaded Bedrock placement. With a filename, load a preview; schematic subcommands also work. |
+| `#schematic verify` / `#schematic survey [full]` / `#schematic issues [missing\|wrong\|extra\|unknown] [page]` | Compare the world against the placement and list differences by category. |
+| `#export <name.mcstructure>` | Export the newest selection's loaded blocks (and supported states) to a `.mcstructure` file in the schematics folder. |
+| `#preview3d <output.html>` | Export the transformed placement to a local interactive 3D viewer page. |
+| `#ghostpack <load folder\|status\|off>` | Dress the nearby schematic preview with PNG textures from a local resource-pack folder. |
+| `#technical` | Audit the loaded schematic for components/states that need manual construction checks. |
+| `#assist on\|off\|status` | Guide manual placement by hand: highlights the next block and selects the matching hotbar material. |
+| `#history list\|undo [count]\|clear` | List block changes the bot made this session and conditionally restore them (undo pauses asking for the needed material when it is not in reach). |
+| `#construction plan\|start [temporary\|permanent] [supportBlock] [depth]`, `#construction checkpoint`, `#construction recover` | Plan foundations under the loaded placement, build with checkpointing, and recover an interrupted build. |
+| `#road x1 y1 z1 x2 y2 z2 width stone\|cobblestone\|dirt [lightInterval]` | Preview a bounded road or bridge between two points. |
+| `#hub <x1> <z1> <x2> <z2> [y]` | Preview a Nether hub tunnel between two overworld points (scaled 1:8), then build it with `#schematic build` in the Nether. |
 | `#sel pos1 [x y z]` / `#sel pos2 [x y z]` | Set the corners of a selection (your position by default). Each `pos2` adds a selection: you can have several. |
 | `#sel clear` / `#sel undo` | Remove all selections / the last corner or selection. |
 | `#sel set <block>` | Fill the selections. |
@@ -159,6 +176,12 @@ It lands early if the elytra is almost broken (`elytraMinimumDurability`) or fir
 | `#explore [x z]` | Visit chunks never loaded before, in a spiral around you or `x z`. |
 | `#explorefilter <file.json> [invert]` | Chunks to treat as already explored: a JSON list `[{"x": 0, "z": 0}, ...]` in the data folder. |
 | `#farm [radius]` | Harvest ripe crops, replant, use bone meal and pick up the drops. |
+| `#breed <species> <babies> [radius]` | Repeatedly feed a species (`cow`, `mooshroom`, `sheep`, `chicken`, `pig`, `rabbit`) until that many babies are born. Needs the animals' feed in the inventory. |
+| `#animals list\|breed species count [radius]\|harvest species count keep [radius]` | List nearby animals, breed a counted number of adults, or harvest animals while keeping at least `keep` adults. |
+| `#trees [count]` | Harvest complete trees inside the selection and replant matching saplings. |
+| `#harvest sugar_cane\|bamboo\|cactus\|pumpkin\|melon additional [radius]` | Harvest one of these crops up to an observed inventory target, preserving the base stems. |
+| `#fish` / `#fish stop` / `#fish status` | Fish from nearby water: cast, reel in on a bite (the bobber dipping under), collect the catch and repeat. The bot stays still while fishing. |
+| `#findbiome <snowy\|desert\|jungle\|savanna\|badlands\|mushroom\|deep_dark\|taiga\|mangrove\|cherry\|pale_garden\|stop>` | Announce when nearby terrain matches the biome heuristic while you travel or `#explore`. |
 
 ## Waypoints
 
@@ -196,7 +219,7 @@ Setting: `chunkCaching` (on by default).
 |---|---|
 | `#stop` (`#cancel`, `#c`) | Stop everything, including click mode. |
 | `#forcecancel` | Stop everything, even in the middle of a movement. |
-| `#pause` (`#p`) / `#resume` (`#r`) | Pause the current task / continue it. |
+| `#pause` (`#p`, `#paws`) / `#resume` (`#r`, `#unpause`, `#unpaws`) | Pause the current task / continue it. |
 | `#paused` | Tell whether the bot is paused. |
 | `#proc` | Show the process in control and its goal. |
 | `#eta` | Estimated time to the end of the segment and to the goal. |
@@ -211,16 +234,57 @@ Setting: `chunkCaching` (on by default).
 
 | Command | Description |
 |---|---|
-| `#set <name> <value>` | Change a setting. |
+| `#set <name> <value>` (aliases: `#setting`, `#settings`) | Change a setting. |
 | `#set <name>` | Show a setting. |
 | `#set toggle <name>` | Toggle a boolean. |
 | `#set reset <name\|all>` | Back to the default. |
 | `#set list [page]` / `#set modified [filter] [page]` | List all / changed settings. |
 | `#set save [file]` / `#set load [file]` | Write / read a settings profile (default: `settings.txt` in the data folder). Loading resets defaults first; a missing file preserves current values. |
-| `#modified` (`#mod`) | List the changed settings. |
+| `#modified` (`#mod`, `#modifiedsettings`, `#baritone`) | List the changed settings. |
 | `#reset [all\|name]` | Reset settings. |
+| `#profile save\|load <name>` / `#profile list` | Save or load named settings profiles (in `profiles\` in the data folder). |
 
 The full list is in [SETTINGS.md](SETTINGS.md).
+
+## Production, stations and storage
+
+Stations (crafting table, furnace, enchanting table, anvil, grindstone, chests...) are registered by name; production commands then walk to them, use the game's own screens and confirm every server response before continuing.
+
+| Command | Description |
+|---|---|
+| `#craft list [item]` | List recipes visible in the open crafting interface for an item. Recipe tabs are selected automatically. |
+| `#craft once <item>` | Craft one batch of an item at the open crafting table, using the normal recipe-book selection. |
+| `#craft plan <item> <count>` / `#craft status` / `#craft state` | Show the ingredient plan / recursive production status / raw crafting-interface state. |
+| `#craft auto <station> <item> <count>` / `#craft <station> <item> <count>` | Full recursive production: walk to the station, gather/craft intermediates, craft the target and confirm the output. |
+| `#gather [full\|remaining] [chest...]`, `#gather list\|status\|stop`, `#gather exclude\|include <item>`, `#gather craft <table> [furnace]` | Mine (and optionally craft) every material of the loaded schematic, depositing at registered chests. |
+| `#produce <table> <item> <additional> [supply\|-] [delivery\|-] [furnace\|-] [farmRadius]`, `#produce status` | Gather, harvest, smelt or craft whatever is missing for an item, then optionally deliver it somewhere. |
+| `#recipe <list\|set\|remove\|load\|save\|reset>` | Maintain the ingredient-dependency descriptions used by recursive production (native recipes stay authoritative). |
+| `#smelt <station> <input> <output> <count> <fuel> <fuelCount>` | Load one empty registered furnace, wait for the smelt and collect the confirmed output. |
+| `#workshop start <input> <output> <count> <fuel> <fuelCount> <station...>` / `#workshop status` | Spread a smelting batch over several registered furnaces and collect the outputs. |
+| `#enchant <station> <itemSlot> <lapisSlot> <option 1-3>` / `#enchant status` | Enchant the item in an inventory slot (0-35) at a registered enchanting table. Note: on game 26.71 the option list only fills through the screen's own packet path, so execution can currently stop cleanly with an explanation instead of enchanting. |
+| `#trade <giveSlot> <count> [maxTrades]` / `#trade status` | Trade repeatedly with the nearest villager from an inventory slot. Offer selection and deposits are handled; like enchanting, final execution depends on a native action not yet relocated on 26.71. |
+| `#repair preview\|start <anvil\|grindstone> <station> <toolSlot> <materialSlot> <materialCount> <maxLevels>` | Repair a tool at a registered anvil or grindstone, previewing cost first and confirming each server action. |
+| `#repair mend <xpSource> <toolSlot> <targetPercent> <timeoutSeconds>` | Mend a tool by using a real XP source (bottles, etc.) until the target durability is reached. |
+| `#repair open <station>` / `#repair close` / `#repair status` | Open a registered repair station / close the bot-owned container / show repair state. |
+| `#storage add <name> <x y z>` / `#storage remove <name>` / `#storage list` | Register named containers (chests, stations...) for production and logistics. |
+| `#storage open <name>` / `#storage inspect` | Open a registered container / list the open container's views and contents. |
+| `#storage scan\|find\|sort` | Survey registered containers, locate an item, or sort contents into order. |
+| `#storage withdraw\|deposit <name> <item> [count]` | Move supplies between the inventory and a registered container. |
+| `#restock <item> <target> [source]` / `#restock auto on [source]\|off\|status` | Keep absolute inventory targets topped up from a source, resuming a paused builder after a confirmed supply trip. |
+| `#loadout capture\|set\|list\|check\|equip\|use\|off\|remove\|load\|reset` | Save inventory quantities and hotbar roles as named loadouts, equip them, and preserve minimum reserves. |
+| `#merge <sourceSlot> <destinationSlot> <count>` | Move part of a stack onto a compatible pile through a normal server request. |
+
+## Automation
+
+| Command | Description |
+|---|---|
+| `#survival on\|off`, `#survival home x y z`, `#survival threshold food health` | Eat safe food, retreat from nearby hostiles and return home for supplies. |
+| `#maintenance on [remainingPercent]\|off\|check` | Automatically replace worn tools with spares through confirmed swaps; pauses if no suitable spare is available. |
+| `#afk on\|off\|status` | Hop periodically so an idle session is not kicked (pauses while the bot works). |
+| `#task add\|list\|resume\|pause\|retry\|clear\|configure` (`#queue`) | Persistent, world-specific task workflows with conditions and recovery, saved between sessions. |
+| `#workflow node\|list\|run\|pause\|restart\|clear` | Edit and run a bounded workflow graph (inventory branches, loops, failure paths). |
+| `#protect add <name> entry\|modify\|both`, `#protect remove <name>`, `#protect list` | Persist protected zones from the newest selection; the bot avoids breaking/placing there. |
+| `#highlight <block...> \| clear \| list` | Outline chosen block types through walls within `highlightBlocksRadius` (ores in their drop color). Only highlighted types are outlined. |
 
 ## Developer commands
 
@@ -243,4 +307,9 @@ These read the game's memory and help when updating the bot to a new game versio
 | `#quiet [on\|off]` | Hide the bot's messages from the chat (screenshots, videos); they still go to `log.txt`. |
 | `#vt <object> [count]` / `#hex <object> [size]` / `#hexat <address> [size]` | Dump a vtable or memory to the log. |
 | `#ism [slot...]` / `#swap <slot> <slot> [local\|server]` | Inventory request manager state / swap two slots. |
-| `#slot <0-8>`, `#walk <ticks> [sprint\|sneak\|normal] [left\|right]`, `#look <yaw> <pitch>`, `#break dx dy dz`, `#place dx dy dz`, `#grab <0\|1>` | Low-level tests of input and interaction. |
+| `#slot <0-8>`, `#walk <ticks> [sprint\|sneak\|normal] [left\|right]`, `#look <yaw> <pitch>`, `#jump <ticks>`, `#break dx dy dz`, `#place dx dy dz`, `#grab <0\|1>` | Low-level tests of input and interaction. |
+| `#doctor` | Compatibility and module-prerequisite check (game version, profile, hooks) without changing game state. Run it first when a feature misbehaves after a game update. |
+| `#autodiag` | Show what the manual auto tool, auto-eat and water clutch currently see (targeted block, best tool, food, fall height...). |
+| `#why` | Recent task status with the concrete reason the last process stopped or failed. |
+| `#report <new-output.zip>` | Export a diagnostic archive (log, settings, stats) to inspect before sharing. |
+| `#testdiscard <slot> <expectedItem> <expectedCount>` | Dev: discard an exact Creative test stack through the normal inventory action. |
