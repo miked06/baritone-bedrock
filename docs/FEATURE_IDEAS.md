@@ -14,7 +14,7 @@ native function relocated in the current game dump first (see
 |---|---|---|
 | ~~Finalize `#enchant`~~ **Done (2026-12-20)** | Screen-path tap deposits (`handlePlaceAll` vt11) make the server send its option list; a guarded `recalculateOptions` detour preserves it until `enchantResult`. Options 1-3 verified live. See [NATIVE_MODULE_NOTES.md](NATIVE_MODULE_NOTES.md). | M (RE) |
 | ~~Finalize `#trade`~~ **Done (2026-12-21)** | Offer selection (flat index at model+0x1A8 + `_createResult`), screen-path tap deposits and `performAutoTrade(tier,index)` verified live end to end (emerald -> empty_map). Single-ingredient offers only for now. See [NATIVE_MODULE_NOTES.md](NATIVE_MODULE_NOTES.md). | M (RE) |
-| Villager cure loop | Buy weakness/splash potions, cure a zombie villager, then trade at the discounted rates. Depends on trade execution. | M |
+| Villager cure loop | **Core implemented (2026-12-21):** `#cure` finds the nearest zombie villager, splash-throws weakness, feeds a golden apple and waits for the cure. Not yet live-verified end to end: test-world staging is blocked by potion-variant semantics on 26.71 (data-value splash potions did not consume on bot right-clicks in tests) and zombie-villager availability. Buying potions automatically remains future work. Depends on trade execution (done). | M |
 
 ## P1 — survival & gameplay (big gain, reasonable effort)
 

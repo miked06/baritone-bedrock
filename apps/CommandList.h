@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 122> panelCommands{{
+inline constexpr std::array<PanelCommand, 124> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -27,6 +27,7 @@ inline constexpr std::array<PanelCommand, 122> panelCommands{{
     {"construction", "construction <plan|start> [temporary|permanent] [supportBlock] [depth] | checkpoint | recover", "Plan foundations, inspect or recover a checkpointed build"},
     {"cost", "cost", "Dev: show movement costs from the player's position"},
     {"craft", "craft <plan item count | auto station item count | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions"},
+    {"cure", "cure; status; stop", "Cure the nearest zombie villager: splash weakness, feed a golden apple and wait for the cure (items must be in the inventory)"},
     {"debug", "debug", "Show data read from the game (check offsets)"},
     {"doctor", "doctor", "Read compatibility and module prerequisites without changing game state"},
     {"ecs", "ecs <Component...>", "Dev: check whether the player has these EnTT components (e.g. IsDeadFlagComponent)"},
@@ -122,6 +123,7 @@ inline constexpr std::array<PanelCommand, 122> panelCommands{{
     {"tunnel", "tunnel [height width depth]", "Dig straight ahead (with dimensions: clear the area using the builder)"},
     {"unfault", "unfault", "Re-enable the bot after a caught error"},
     {"unload", "unload", "Unload the DLL cleanly"},
+    {"useitem", "useitem", "Dev: right-click use the held item once (spawn eggs, bottles...)"},
     {"vehicle", "vehicle <board boat|horse | goto boat|horse x y z | dismount>", "Navigate wide water/ground corridors using a boat or saddled adult mount"},
     {"version", "version", "Show the bot version"},
     {"vt", "vt <region|block|legacy|player|gamemode|level|inventory|supplies|item|stack> [count]", "Dev: log a vtable"},

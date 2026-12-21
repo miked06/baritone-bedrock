@@ -42,6 +42,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
       repair_(*this),
       mending_(*this),
       fishing_(*this),
+      cure_(*this),
       enchant_(*this),
       trade_(*this),
       backfill_(*this),
@@ -76,6 +77,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
     control_.registerProcess(&repair_);
     control_.registerProcess(&mending_);
     control_.registerProcess(&fishing_);
+    control_.registerProcess(&cure_);
     control_.registerProcess(&enchant_);
     control_.registerProcess(&trade_);
     control_.registerProcess(&backfill_);

@@ -51,6 +51,26 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         try { fishing.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info("Fishing started: stand near water with a rod in your hotbar");
     }});
+    manager.add({{"useitem"}, "useitem", "Dev: right-click use the held item once (spawn eggs, bottles...)", [&bot](const Args& args) {
+        if (!args.empty()) throw CommandError("Usage: #useitem");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.runInTick([&bot] { bot.player().useHeldItem(); });
+        chat::info("Used held item");
+    }});
+    manager.add({{"cure"}, "cure; status; stop", "Cure the nearest zombie villager: splash weakness, feed a golden apple and wait for the cure (items must be in the inventory)", [&bot](const Args& args) {
+        auto& cure = bot.baritone().cure();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(cure.isActive() ? cure.displayName() : "Curing idle");
+            if (!cure.failure().empty()) chat::error(cure.failure());
+            return;
+        }
+        if (args.size() == 1 && args[0] == "stop") { cure.onLostControl(); chat::info("Curing stopped"); return; }
+        if (!args.empty()) throw CommandError("Usage: #cure; status; stop");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.cancelAll();
+        try { cure.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info("Curing started: stand near a zombie villager with a splash weakness potion and a golden apple");
+    }});
     manager.add({{"afk"}, "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #afk on|off|status");
         if (args[0] == "on") { bot.setAfk(true); chat::info("AFK mode on: a small hop every ~10 seconds while nothing else runs"); }

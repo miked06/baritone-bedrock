@@ -279,6 +279,7 @@ Stations (crafting table, furnace, enchanting table, anvil, grindstone, chests..
 | Command | Description |
 |---|---|
 | `#survival on\|off`, `#survival home x y z`, `#survival threshold food health` | Eat safe food, retreat from nearby hostiles and return home for supplies. |
+| `#cure` / `#cure status` / `#cure stop` | Cure the nearest zombie villager: throws a splash weakness potion at it, feeds a golden apple and waits at a distance until it turns back into a villager. Both items must be in the inventory (main-inventory stacks are swapped into the hotbar). |
 | `#maintenance on [remainingPercent]\|off\|check` | Automatically replace worn tools with spares through confirmed swaps; pauses if no suitable spare is available. |
 | `#afk on\|off\|status` | Hop periodically so an idle session is not kicked (pauses while the bot works). |
 | `#task add\|list\|resume\|pause\|retry\|clear\|configure` (`#queue`) | Persistent, world-specific task workflows with conditions and recovery, saved between sessions. |
@@ -313,3 +314,4 @@ These read the game's memory and help when updating the bot to a new game versio
 | `#why` | Recent task status with the concrete reason the last process stopped or failed. |
 | `#report <new-output.zip>` | Export a diagnostic archive (log, settings, stats) to inspect before sharing. |
 | `#testdiscard <slot> <expectedItem> <expectedCount>` | Dev: discard an exact Creative test stack through the normal inventory action. |
+| `#useitem` | Dev: right-click use the held item once (spawn eggs, bottles...). |
