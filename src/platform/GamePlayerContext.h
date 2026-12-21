@@ -100,13 +100,19 @@ public:
     int enchantOptionCount() override;
     bool setEnchantOptionHold(bool hold) override;
     bool tapEnchantDeposit(int inventorySlot, const std::string& dstCollection, int count) override;
+    bool selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) override;
+    bool tapTradeDeposit(int inventorySlot, const std::string& dstCollection, int count) override;
+    bool performTrade(int tier, int index) override;
+    bool tradeCreateResult(const std::string& collection) override;
+    baritone::TransferState tradeState() const override { return tradeState_; }
+    std::string tradeError() const override { return tradeError_; }
     baritone::TransferState enchantState() const override { return enchantState_; }
     std::string enchantError() const override { return enchantError_; }
     int effectAmplifier(std::string_view effect) const override;
     bool swapSlots(int slotA, int slotB) override;
     bool mergeInventorySlots(int slotA, int slotB, int count);
     bool inventoryMovePending() const override {
-        return !moves_.empty() || openingMove_.has_value() || transfer_.has_value() || craft_.has_value() || repair_.has_value() || enchant_.has_value() || tick_ - inventoryClosedAt_ < 4;
+        return !moves_.empty() || openingMove_.has_value() || transfer_.has_value() || craft_.has_value() || repair_.has_value() || enchant_.has_value() || trade_.has_value() || tick_ - inventoryClosedAt_ < 4;
     }
     bool inventoryScreenPending() const {
         return openingMove_.has_value() || ownedInventory_ || tick_ - inventoryClosedAt_ < 4;
@@ -168,6 +174,10 @@ private:
     std::optional<Repair> repair_;
     struct Enchant { std::map<int,int> responses; uint64_t sent = 0; };
     std::optional<Enchant> enchant_;
+    struct Trade { std::map<int,int> responses; uint64_t sent = 0; };
+    std::optional<Trade> trade_;
+    baritone::TransferState tradeState_ = baritone::TransferState::Idle;
+    std::string tradeError_;
     baritone::TransferState enchantState_ = baritone::TransferState::Idle;
     std::string enchantError_;
     baritone::TransferState repairState_ = baritone::TransferState::Idle;

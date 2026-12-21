@@ -35,6 +35,24 @@ bool setEnchantOptionsHold(LocalPlayer& player, bool hold);
 // Returns the captured request ids (empty when no request was sent).
 std::vector<int> enchantTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
                                    const std::string& dstCollection, int dstIndex, int count);
+// Trade2: find the (tier, index) whose first buy item matches giveItem,
+// select it (building the result preview), tap-deposit through the Trade2
+// controller's handlePlaceAll, and execute via performAutoTrade. All entry
+// points validate the controller vtable (0x105F6410 on 26.71, measured live)
+// before calling. performTrade returns captured request ids.
+struct TradeOfferInfo {
+    int tier = -1, index = -1;
+    std::string buyA, buyB, sell;
+    int buyACount = 0, buyBCount = 0, sellCount = 0;
+};
+bool findTradeOffer(LocalPlayer& player, const std::string& giveItem, TradeOfferInfo& out);
+bool selectTradeOffer(LocalPlayer& player, int tier, int index);
+std::vector<int> tradeTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                 const std::string& dstCollection, int dstIndex, int count);
+std::vector<int> performTrade(LocalPlayer& player, int tier, int index);
+// Rebuilds the trade result preview from the item currently in an input
+// slot (controller helper at 0x7E67280 on 26.71).
+bool tradeCreateResult(LocalPlayer& player, const ItemStack& item);
 bool enchantOptionsPreserve();
 
 // RAII guard used by the recalculateOptions detour: flips both guards for

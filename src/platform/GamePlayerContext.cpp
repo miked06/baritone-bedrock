@@ -411,6 +411,7 @@ void GamePlayerContext::onItemStackResponse(int requestId, int result, const voi
     if (craft_ && craft_->responses.contains(requestId)) craft_->responses[requestId]=result;
     if (repair_ && repair_->responses.contains(requestId)) repair_->responses[requestId]=result;
     if (enchant_ && enchant_->responses.contains(requestId)) enchant_->responses[requestId]=result;
+    if (trade_ && trade_->responses.contains(requestId)) trade_->responses[requestId]=result;
     if (transfer_ && transfer_->id == requestId) {
         transfer_->result = result;
         if (result == 0) transfer_->receipt = sdk::containerTransferReceipt(response, transfer_->source, transfer_->target);
@@ -665,6 +666,47 @@ bool GamePlayerContext::tapEnchantDeposit(int inventorySlot, const std::string& 
     transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
     transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
 }
+bool GamePlayerContext::selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) {
+    tier = index = -1; buyCount = 0;
+    if (!player_) return false;
+    sdk::TradeOfferInfo offer;
+    if (!sdk::findTradeOffer(*player_, item, offer)) return false;
+    if (!sdk::selectTradeOffer(*player_, offer.tier, offer.index)) return false;
+    tier = offer.tier; index = offer.index; buyCount = offer.buyACount > 0 ? offer.buyACount : 1;
+    return true;
+}
+bool GamePlayerContext::tapTradeDeposit(int inventorySlot, const std::string& dstCollection, int count) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 || count < 1)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to)) || count > from->count()) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::tradeTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                          inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                          dstCollection, 0, count);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::tradeCreateResult(const std::string& collection) {
+    if (!player_) return false;
+    auto ref = sdk::containerSlotRef(*player_, collection, 0);
+    const auto* item = sdk::containerItem(*player_, ref);
+    return item && !item->empty() && sdk::tradeCreateResult(*player_, *item);
+}
+bool GamePlayerContext::performTrade(int tier, int index) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || tier < 0 || index < 0) return false;
+    const auto ids = sdk::performTrade(*player_, tier, index);
+    if (ids.empty()) { tradeError_ = "The trade screen produced no trade request (offer unavailable or inputs missing)"; return false; }
+    Trade pending; pending.sent = tick_;
+    for (int id : ids) pending.responses.emplace(id, -1);
+    trade_ = std::move(pending); tradeState_ = baritone::TransferState::Pending; tradeError_.clear(); return true;
+}
 bool GamePlayerContext::performEnchant(int option) {
     if (!ownedContainerReady() || inventoryMovePending() || option < 1 || option > 3) return false;
     const auto ids = sdk::enchantAtTable(*player_, option - 1);
@@ -728,6 +770,17 @@ void GamePlayerContext::advanceContainer() {
             enchantState_ = baritone::TransferState::Accepted; enchant_.reset(); slotChangedAt_ = tick_;
         }
     }
+    if (trade_) {
+        const bool rejected = std::ranges::any_of(trade_->responses, [](const auto& r) { return r.second > 0; });
+        const bool accepted = std::ranges::all_of(trade_->responses, [](const auto& r) { return r.second == 0; });
+        if (rejected || tick_ - trade_->sent > 140) {
+            tradeState_ = baritone::TransferState::Rejected;
+            tradeError_ = rejected ? "Trade request refused by the server; inspect inputs and remaining offer uses before retrying" : "Trade request was not answered; inspect the open screen before retrying";
+            trade_.reset();
+        } else if (accepted) {
+            tradeState_ = baritone::TransferState::Accepted; trade_.reset(); slotChangedAt_ = tick_;
+        }
+    }
     if (craft_) advanceCraft();
     if (containerOpening_) {
         if (player_->containerManager()) {
@@ -754,7 +807,7 @@ void GamePlayerContext::advanceContainer() {
         ownedContainer_ = nullptr;
         ownedContainerPos_.reset();
     }
-    if (containerClosing_ && !containerOpening_ && !transfer_ && !craft_ && !repair_ && !enchant_) {
+    if (containerClosing_ && !containerOpening_ && !transfer_ && !craft_ && !repair_ && !enchant_ && !trade_) {
         if (ownedContainer_ && player_->containerManager() == ownedContainer_) { player_->closeInventory(); inventoryClosedAt_ = tick_; }
         ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerClosing_ = false;
     }

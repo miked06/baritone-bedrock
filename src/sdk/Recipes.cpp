@@ -166,6 +166,121 @@ std::vector<int> enchantTapDeposit(LocalPlayer& player, const std::string& srcCo
     return ids;
 }
 
+// Trade2 controller identification and entry points (26.71): the controller
+// vtable (0x105F6410) and the non-virtual helpers getRecipeByTierIndex
+// (0x7E62E90), selectTrade (0x7E63480) and performAutoTrade (0x7E67680) were
+// measured live/in the dump; every entry point revalidates the vtable.
+void* trade2Controller(LocalPlayer& player) {
+    auto* manager = player.containerManager(); if (!mem::isReadable(manager, 0x108)) return nullptr;
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return nullptr;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (mem::isReadable(pointer, 0x200) &&
+            reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) == base + 0x105F6410)
+            return const_cast<void*>(pointer);
+    }
+    return nullptr;
+}
+namespace {
+std::string tradeRecipeItemName(const uint8_t* instance, int& count) {
+    count = 0;
+    if (!instance || !mem::isReadable(instance, 0x23)) return {};
+    const auto* stack = reinterpret_cast<const ItemStack*>(instance);
+    const auto* item = stack->item();
+    if (!item) return {};
+    const auto& name = item->name();
+    if (name.empty() || name.size() > 128 || !mem::isReadable(name.data(), name.size())) return {};
+    count = stack->count();
+    return name;
+}
+}  // namespace
+
+bool findTradeOffer(LocalPlayer& player, const std::string& giveItem, TradeOfferInfo& out) {
+    auto* control = trade2Controller(player); if (!control) return false;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    using GetRecipe = const void*(*)(void*, int, int);
+    const auto getRecipe = reinterpret_cast<GetRecipe>(base + 0x7E62E90);
+    for (int tier = 0; tier < 5; ++tier) {
+        for (int index = 0; index < 16; ++index) {
+            const auto* recipe = static_cast<const uint8_t*>(getRecipe(control, tier, index));
+            if (!recipe || !mem::isReadable(recipe, 0x190)) continue;
+            TradeOfferInfo info;
+            info.tier = tier; info.index = index;
+            info.buyA = tradeRecipeItemName(recipe, info.buyACount);
+            info.buyB = tradeRecipeItemName(recipe + 0x80, info.buyBCount);
+            info.sell = tradeRecipeItemName(recipe + 0x100, info.sellCount);
+            if (info.buyA == giveItem && info.buyB.empty()) {
+                out = std::move(info);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool selectTradeOffer(LocalPlayer& player, int tier, int index) {
+    auto* control = trade2Controller(player); if (!control) return false;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const auto* model = mem::member<const void*>(control, 0xB8);
+    if (!model || !mem::isReadable(model, 0x1AC)) return false;
+    using GetRecipe = const void*(*)(void*, int, int);
+    const auto getRecipe = reinterpret_cast<GetRecipe>(base + 0x7E62E90);
+    // The flat selected-trade index lives at model+0x1A8 (compared against
+    // the computed flat position by the query at 0x7E63480). Count recipes
+    // tier-major until the target to get that flat index.
+    int flat = 0;
+    const void* target = nullptr;
+    for (int t = 0; t < 5 && !target; ++t) {
+        for (int i = 0; i < 16; ++i) {
+            const void* recipe = getRecipe(control, t, i);
+            if (!recipe || !mem::isReadable(recipe, 0x190)) continue;
+            if (t == tier && i == index) { target = recipe; break; }
+            ++flat;
+        }
+    }
+    if (!target) return false;
+    mem::member<int>(model, 0x1A8) = flat;
+    // Build the result preview for the newly selected recipe.
+    using CreateResult = bool(*)(void*, const void*);
+    reinterpret_cast<CreateResult>(base + 0x7E659C0)(control, target);
+    return true;
+}
+
+std::vector<int> tradeTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                 const std::string& dstCollection, int dstIndex, int count) {
+    std::vector<int> ids;
+    if (captured || count < 1) return ids;
+    auto* control = trade2Controller(player); if (!control) return ids;
+    Slot source{srcCollection, srcIndex};
+    Slot dst{dstCollection, dstIndex};
+    struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
+    SelectedSlotInfo selected{&source, count, 0};
+    CaptureScope scope(ids);
+    // Trade2ContainerManagerController::handlePlaceAll (vtable slot 11).
+    mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    return ids;
+}
+
+bool tradeCreateResult(LocalPlayer& player, const ItemStack& item) {
+    auto* control = trade2Controller(player); if (!control) return false;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    using CreateResult = bool(*)(void*, const void*, bool, bool);
+    return reinterpret_cast<CreateResult>(base + 0x7E67280)(control, &item, true, true);
+}
+
+std::vector<int> performTrade(LocalPlayer& player, int tier, int index) {
+    std::vector<int> ids;
+    if (captured) return ids;
+    auto* control = trade2Controller(player); if (!control) return ids;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    using PerformAutoTrade = void(*)(void*, int, int, void*);
+    uint8_t out[24] = {};
+    CaptureScope scope(ids);
+    reinterpret_cast<PerformAutoTrade>(base + 0x7E67680)(control, tier, index, out);
+    return ids;
+}
+
 int enchantOptionCount(LocalPlayer& player) {
     auto* control = enchantingController(player); if (!control) return -1;
     const auto* model = mem::member<const void*>(control, 0xB8);

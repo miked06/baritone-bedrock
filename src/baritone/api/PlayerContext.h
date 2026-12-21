@@ -144,6 +144,12 @@ public:
     virtual int enchantOptionCount() { return -1; }
     virtual bool setEnchantOptionHold(bool /*hold*/) { return false; }
     virtual bool tapEnchantDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
+    virtual bool selectTradeOffer(const std::string& /*item*/, int& /*tier*/, int& /*index*/, int& /*buyCount*/) { return false; }
+    virtual bool tapTradeDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
+    virtual bool performTrade(int /*tier*/, int /*index*/) { return false; }
+    virtual bool tradeCreateResult(const std::string& /*collection*/) { return false; }
+    virtual TransferState tradeState() const { return TransferState::Idle; }
+    virtual std::string tradeError() const { return {}; }
     virtual TransferState enchantState() const { return TransferState::Idle; }
     virtual std::string enchantError() const { return {}; }
     // Amplifier (0 = level I) of an active effect ("haste", "mining_fatigue"), -1 if none.
