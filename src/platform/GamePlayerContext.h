@@ -69,6 +69,7 @@ public:
     void selectSlot(int slot) override;
     baritone::HotbarStack hotbar(int slot) const override;
     baritone::HotbarStack armor(int slot) const override;
+    baritone::HotbarStack offhand() const override;
     int foodLevel() const override;
     float health() const override;
     bool holdUseItem(bool held) override;
@@ -100,6 +101,7 @@ public:
     int enchantOptionCount() override;
     bool setEnchantOptionHold(bool hold) override;
     bool tapEnchantDeposit(int inventorySlot, const std::string& dstCollection, int count) override;
+    bool moveToOffhand(int inventorySlot) override;
     bool selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) override;
     bool tapTradeDeposit(int inventorySlot, const std::string& dstCollection, int count) override;
     bool performTrade(int tier, int index) override;
@@ -174,6 +176,9 @@ private:
     std::optional<Repair> repair_;
     struct Enchant { std::map<int,int> responses; uint64_t sent = 0; };
     std::optional<Enchant> enchant_;
+    enum class OffhandMove { Idle, Opening, Sending };
+    OffhandMove offhandMove_ = OffhandMove::Idle;
+    uint64_t offhandMoveTick_ = 0;
     struct Trade { std::map<int,int> responses; uint64_t sent = 0; };
     std::optional<Trade> trade_;
     baritone::TransferState tradeState_ = baritone::TransferState::Idle;

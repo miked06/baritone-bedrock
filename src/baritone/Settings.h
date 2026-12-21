@@ -289,6 +289,7 @@ struct Color {
     X(bool, renderTargetedBlocksIgnoreDepth, true, "Render the targeted blocks through walls") \
     X(bool, manualAutoTool, true, "Switch to the best hotbar tool when you start breaking a block by hand") \
     X(bool, manualAutoToolSwitchBack, true, "Return to the previous slot after manual mining stops") \
+    X(bool, autoTotem, false, "Keep a totem of undying in the offhand, refilling it when it pops or is missing") \
     X(bool, autoEat, true, "Eat the most filling safe hotbar food when hungry") \
     X(int, autoEatBelow, 12, "Food level below which autoEat eats") \
     X(bool, autoWaterClutch, true, "Place a water bucket just before landing and pick it up") \

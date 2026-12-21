@@ -186,6 +186,27 @@ bool Bot::tickAutoEat() {
     return true;
 }
 
+// ---------------------------------------------------------------- autoTotem
+
+void Bot::tickAutoTotem() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    if (!settings.autoTotem || !player.valid() || player.isCreative()) return;
+    if (player.offhand().name == "minecraft:totem_of_undying") return;
+    if (ticks_ < totemCooldownUntil_) return;
+    int slot = -1;
+    for (int pass = 0; pass < 2 && slot < 0; ++pass)
+        for (int i = pass ? 9 : 0; i < (pass ? 36 : 9); ++i)
+            if (player.hotbar(i).name == "minecraft:totem_of_undying") { slot = i; break; }
+    if (slot < 0) return;
+    if (!player.moveToOffhand(slot)) {
+        totemCooldownUntil_ = ticks_ + 100;
+        logger::debug("autoTotem: moving totem from slot {} failed; backing off", slot);
+        return;
+    }
+    logger::debug("autoTotem: moving totem from slot {} into the offhand", slot);
+}
+
 // ---------------------------------------------------------- autoWaterClutch
 
 void Bot::resetClutch(bool restoreSlot) {
@@ -320,6 +341,7 @@ void Bot::resetAutoFeatures() {
         eating_ = false;
         eatPrevSlot_ = eatSlot_ = -1;
     }
+    totemCooldownUntil_ = 0;
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
 }
@@ -336,6 +358,8 @@ std::string Bot::autoDiagText() {
                            tool.userOverride ? " (you changed slot; leaving it alone)" : "");
     else
         out += "  not switching right now\n";
+    out += std::format("Auto totem: {} (offhand {})\n", settings.autoTotem ? "on" : "off",
+                       player_.valid() ? player_.offhand().name : std::string("?"));
     out += std::format("Auto eat: {} below {} (food {}{})\n", settings.autoEat ? "on" : "off", settings.autoEatBelow,
                        player_.valid() ? player_.foodLevel() : -1,
                        eating_ ? std::format(", eating from slot {}", eatSlot_) : "");

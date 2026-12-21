@@ -347,12 +347,30 @@ void ensureGameModeHooks() {
     if (!vt || !mem::isReadable(vt, 5 * sizeof(void*))) return;
     if (g_gameModeHooked && g_gameModeVt == vt) return;
     if (g_gameModeHooked) restoreGameModeVtable();
+    // Validate the slots look like game code before touching anything: during
+    // death/respawn transitions the GameMode object can be mid-recreation,
+    // and patching a stale vtable used to leave detours installed with null
+    // originals (jump to 0x0 on the next destroy call).
+    const auto looksLikeCode = [](const void* ptr) {
+        if (!ptr) return false;
+        MEMORY_BASIC_INFORMATION info{};
+        if (!VirtualQuery(ptr, &info, sizeof(info))) return false;
+        const DWORD protect = info.Protect & 0xFF;
+        return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ ||
+               protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY;
+    };
+    if (!looksLikeCode(vt[1]) || !looksLikeCode(vt[3]) || !looksLikeCode(vt[4])) return;
     g_origStartDestroy = reinterpret_cast<StartDestroyFn>(vt[1]);
     g_origContinueDestroy = reinterpret_cast<ContinueDestroyFn>(vt[3]);
     g_origStopDestroy = reinterpret_cast<StopDestroyFn>(vt[4]);
-    if (!patchVtableSlot(vt, 1, reinterpret_cast<void*>(&startDestroyBlock)) ||
-        !patchVtableSlot(vt, 3, reinterpret_cast<void*>(&continueDestroyBlock)) ||
-        !patchVtableSlot(vt, 4, reinterpret_cast<void*>(&stopDestroyBlock))) {
+    const bool patched1 = patchVtableSlot(vt, 1, reinterpret_cast<void*>(&startDestroyBlock));
+    const bool patched3 = patched1 && patchVtableSlot(vt, 3, reinterpret_cast<void*>(&continueDestroyBlock));
+    const bool patched4 = patched3 && patchVtableSlot(vt, 4, reinterpret_cast<void*>(&stopDestroyBlock));
+    if (!patched4) {
+        // Roll back whatever was patched so no detour is left calling a
+        // null original.
+        if (patched3) patchVtableSlot(vt, 3, reinterpret_cast<void*>(g_origContinueDestroy));
+        if (patched1) patchVtableSlot(vt, 1, reinterpret_cast<void*>(g_origStartDestroy));
         g_origStartDestroy = nullptr;
         g_origContinueDestroy = nullptr;
         g_origStopDestroy = nullptr;
@@ -419,7 +437,7 @@ void applyManualTool(const baritone::BlockPos& pos, bool isStart) {
 
 bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, bool& hasDestroyed) {
     hooks::Guard guard;
-    if (hooks::stopping()) return g_origStartDestroy(self, pos, face, hasDestroyed);
+    if (hooks::stopping() || !g_origStartDestroy) return g_origStartDestroy ? g_origStartDestroy(self, pos, face, hasDestroyed) : false;
     safe::run("manual auto tool (start)", [&] {
         if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, true);
     });
@@ -429,7 +447,7 @@ bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t 
 bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, const sdk::Vec3& playerPos,
                                      bool& hasDestroyed) {
     hooks::Guard guard;
-    if (hooks::stopping()) return g_origContinueDestroy(self, pos, face, playerPos, hasDestroyed);
+    if (hooks::stopping() || !g_origContinueDestroy) return g_origContinueDestroy ? g_origContinueDestroy(self, pos, face, playerPos, hasDestroyed) : false;
     safe::run("manual auto tool (continue)", [&] {
         if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, false);
     });
@@ -438,7 +456,7 @@ bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8
 
 void __fastcall stopDestroyBlock(void* self, const sdk::BlockPos& pos) {
     hooks::Guard guard;
-    if (hooks::stopping()) { g_origStopDestroy(self, pos); return; }
+    if (hooks::stopping() || !g_origStopDestroy) { if (g_origStopDestroy) g_origStopDestroy(self, pos); return; }
     safe::run("manual auto tool (stop)", [&] {
         if (g_manualTool.active && !g_manualTool.userOverride &&
             baritone::Settings::get().manualAutoToolSwitchBack && manualToolAllowed())

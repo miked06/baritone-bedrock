@@ -194,6 +194,7 @@ private:
     void tickMiningPlan();
     // Manual-play automation (autoEat, autoWaterClutch, lookingAtHud, render scans).
     bool tickAutoEat();          // true when eating consumed this tick
+    void tickAutoTotem();
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -205,6 +206,7 @@ private:
     std::unique_ptr<baritone::GatherProcess> gather_;
     bool gatherAfterSurvey_ = false;
     std::vector<std::string> gatherPendingChests_;
+    uint64_t totemCooldownUntil_ = 0;
     // autoEat state
     bool eating_ = false;
     int eatPrevSlot_ = -1;

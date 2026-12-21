@@ -20,7 +20,7 @@ native function relocated in the current game dump first (see
 
 | Feature | Why / notes | Effort |
 |---|---|---|
-| Auto-totem / offhand management | Keep a totem in the offhand and swap a spare in before the current one pops; also shield/food offhand policies. | S |
+| ~~Auto-totem / offhand management~~ **Done (2026-12-21)** | `#autototem`/`autoTotem` setting keeps a totem in the offhand (screen-path transfer to network slot 1, verified live), refilling after a pop. Shield/food offhand policies remain future work. | S |
 | Full death recovery | On respawn: return to the `death` waypoint, pick up the dropped items, re-equip the saved loadout. (The waypoint itself exists; the automated return loop does not.) | S |
 | Effect management | Drink milk to clear negative effects; self-buff fire resistance in the Nether, water breathing and night vision when useful. | S |
 | Auto-equipment | Wear the best available armor, replace worn pieces, and preferred mending order. Extends `#maintenance` (tools) to armor. | S |

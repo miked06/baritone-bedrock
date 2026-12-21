@@ -99,6 +99,7 @@ public:
     virtual std::optional<PortableShulker> portableShulker(int /*slot*/) const { return std::nullopt; }
     // worn armor: 0 head, 1 chest, 2 legs, 3 feet (Java getItemBySlot)
     virtual HotbarStack armor(int /*slot*/) const { return {}; }
+    virtual HotbarStack offhand() const { return {}; }
     // Swaps two inventory slots through the server (Baritone's windowClick SWAP). False if
     // the request could not be sent; the hotbar changes a few ticks later.
     virtual bool swapSlots(int /*slotA*/, int /*slotB*/) { return false; }
@@ -144,6 +145,10 @@ public:
     virtual int enchantOptionCount() { return -1; }
     virtual bool setEnchantOptionHold(bool /*hold*/) { return false; }
     virtual bool tapEnchantDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
+    // Moves one item from an inventory slot into the offhand (opens the
+    // inventory screen if needed, sends a tracked transfer, closes it).
+    // Call repeatedly; true while in progress or done, false on failure.
+    virtual bool moveToOffhand(int /*inventorySlot*/) { return false; }
     virtual bool selectTradeOffer(const std::string& /*item*/, int& /*tier*/, int& /*index*/, int& /*buyCount*/) { return false; }
     virtual bool tapTradeDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
     virtual bool performTrade(int /*tier*/, int /*index*/) { return false; }

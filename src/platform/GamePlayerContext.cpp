@@ -158,6 +158,12 @@ baritone::HotbarStack GamePlayerContext::hotbar(int slot) const {
     return describe(inv->getItem(slot));
 }
 
+baritone::HotbarStack GamePlayerContext::offhand() const {
+    if (!player_) return {};
+    auto* hand = player_->handContainer();
+    return hand ? describe(hand->getItem(1)) : baritone::HotbarStack{};
+}
+
 baritone::HotbarStack GamePlayerContext::armor(int slot) const {
     if (!player_ || slot < 0 || slot > 3) return {};
     auto* armor = player_->armorContainer();
@@ -666,6 +672,55 @@ bool GamePlayerContext::tapEnchantDeposit(int inventorySlot, const std::string& 
     transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
     transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
 }
+bool GamePlayerContext::moveToOffhand(int inventorySlot) {
+    if (!player_ || inventorySlot < 0 || inventorySlot >= 36) return false;
+    if (offhandMove_ == OffhandMove::Sending) {
+        if (transferState_ == baritone::TransferState::Accepted) {
+            player_->closeInventory();
+            offhandMove_ = OffhandMove::Idle;
+            return true;
+        }
+        if (transferState_ == baritone::TransferState::Rejected || tick_ - offhandMoveTick_ > 200) {
+            player_->closeInventory();
+            offhandMove_ = OffhandMove::Idle;
+            return false;
+        }
+        return true;  // in progress
+    }
+    if (offhandMove_ == OffhandMove::Opening) {
+        if (tick_ - offhandMoveTick_ > 100) {
+            offhandMove_ = OffhandMove::Idle;
+            return false;
+        }
+        if (!containerOpen()) return true;
+        offhandMove_ = OffhandMove::Idle;  // fall through to the send below
+    }
+    if (inventoryMovePending() || slotChangePending()) return true;  // busy elsewhere; retry next tick
+    if (!containerOpen()) {
+        player_->openInventory();
+        offhandMove_ = OffhandMove::Opening;
+        offhandMoveTick_ = tick_;
+        return true;
+    }
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, "offhand_items", 0);
+    b.slot = 1;  // network slot may differ from the model slot (shared-UI numbering)
+    auto* from = sdk::containerItem(*player_, a);
+    auto* to = sdk::containerItem(*player_, b);
+    if (!from || from->empty() || (to && !to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to ? to->count() : 0;
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    int id = sdk::sendContainerTransfer(*player_, a, b, 1);
+    if (!id) return false;
+    Transfer transfer; transfer.id = id; transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear();
+    offhandMove_ = OffhandMove::Sending;
+    offhandMoveTick_ = tick_;
+    return true;
+}
+
 bool GamePlayerContext::selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) {
     tier = index = -1; buyCount = 0;
     if (!player_) return false;

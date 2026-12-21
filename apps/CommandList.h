@@ -8,12 +8,13 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 124> panelCommands{{
+inline constexpr std::array<PanelCommand, 125> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
     {"attrs", "attrs", "Dev: log the player's default and current attributes"},
     {"autodiag", "autodiag", "Show what the manual auto tool, auto eat and the water clutch currently see"},
+    {"autototem", "autototem on|off|status", "Keep a totem of undying in the offhand (refills it when missing or popped); same as #set autoTotem"},
     {"axis", "axis", "Go to the nearest axis or diagonal (y = axisHeight)"},
     {"bactor", "bactor <x y z> [vtIndex] [bytes]", "Dev: call a BlockSource virtual function on a position (block entity lookup) and dump its result"},
     {"blacklist", "blacklist", "#goto <block>: blacklist the nearest matching block"},

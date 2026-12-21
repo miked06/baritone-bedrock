@@ -124,6 +124,10 @@ void debugInfo() {
         chat::info("Armor: " + worn);
     }
     {
+        const baritone::HotbarStack off = Bot::get().player().offhand();
+        chat::info(std::format("Offhand: {}", off.empty() ? std::string("-") : std::format("{} x{}", off.name, off.count)));
+    }
+    {
         auto hunger = player.attribute("minecraft:player.hunger");
         auto health = player.attribute("minecraft:health");
         chat::info(std::format("Hunger {} / Health {} / haste {} / fatigue {}", hunger ? std::format("{:.0f}", hunger->value) : "?",

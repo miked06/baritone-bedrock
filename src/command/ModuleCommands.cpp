@@ -71,6 +71,19 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         try { cure.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info("Curing started: stand near a zombie villager with a splash weakness potion and a golden apple");
     }});
+    manager.add({{"autototem"}, "autototem on|off|status", "Keep a totem of undying in the offhand (refills it when missing or popped); same as #set autoTotem", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #autototem on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Auto totem {} (offhand: {})", settings.autoTotem ? "on" : "off",
+                                   bot.player().valid() ? bot.player().offhand().name : std::string("?")));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #autototem on|off|status");
+        settings.autoTotem = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Auto totem {}", settings.autoTotem ? "on: totems are kept in the offhand" : "off"));
+    }});
     manager.add({{"afk"}, "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #afk on|off|status");
         if (args[0] == "on") { bot.setAfk(true); chat::info("AFK mode on: a small hop every ~10 seconds while nothing else runs"); }

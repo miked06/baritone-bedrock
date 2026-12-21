@@ -203,6 +203,12 @@ public:
         if (mem::member<uint32_t>(inst, 0) != id || mem::member<int32_t>(inst, offsets::MobEffectInstance_duration) <= 0) return -1;
         return mem::member<int32_t>(inst, offsets::MobEffectInstance_amplifier);
     }
+    Inventory* handContainer() {
+        auto* c = static_cast<Inventory* const*>(entityContext().raw(componentHash("ActorEquipmentComponent")));
+        if (!c || !mem::isReadable(c, sizeof(void*))) return nullptr;
+        Inventory* hand = c[0];
+        return (hand && mem::isReadable(hand, 16)) ? hand : nullptr;
+    }
     Inventory* armorContainer() {
         auto* c = static_cast<Inventory* const*>(entityContext().raw(componentHash("ActorEquipmentComponent")));
         if (!c || !mem::isReadable(c + 1, 8)) return nullptr;
