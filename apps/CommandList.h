@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 130> panelCommands{{
+inline constexpr std::array<PanelCommand, 131> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -82,6 +82,7 @@ inline constexpr std::array<PanelCommand, 130> panelCommands{{
     {"path", "path", "Go to the current goal"},
     {"pause", "pause", "Pause the bot until #resume"},
     {"paused", "paused", "Show whether the bot is paused"},
+    {"pearl", "pearl <x> <y> <z>|status", "Throw an ender pearl at a target block with a simulated ballistic aim (~ offsets allowed); refuses lava/fire landings"},
     {"perf", "perf [on|off|reset]", "Dev: capture bounded frame, tick and overlay timing samples"},
     {"pickup", "pickup [item...]", "Pick up dropped items (all or the specified types)"},
     {"place", "place <dx> <dy> <dz>", "Dev: place a block (relative to feet)"},

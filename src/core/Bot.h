@@ -66,6 +66,9 @@ public:
     baritone::PathingBehavior& pathing() { return baritone_->pathing(); }
     baritone::InventoryBehavior& inventory() { return baritone_->inventory(); }
     platform::GamePlayerContext& player() { return player_; }
+    // #pearl: starts a throw at a target block; on refusal returns false and sets error.
+    bool startPearlThrow(const baritone::BlockPos& target, std::string& error);
+    bool pearlBusy() const { return pearlBusy_; }
     baritone::WaypointStore& waypoints() { return waypoints_; }
     baritone::SchematicWorkspace& schematics() { return schematics_; }
     baritone::SchematicCatalog& placements() { return placements_; }
@@ -201,6 +204,7 @@ private:
     bool tickAutoEquip();           // true while an equip sequence owns the tick
     bool tickShieldAssist();        // true while the shield is raised
     bool tickEmergencyEscape();     // true while a hazard reflex owns the tick
+    bool tickPearlThrow();          // true while a #pearl throw sequence owns the tick
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -252,6 +256,15 @@ private:
     uint64_t escapeStartedTick_ = 0;
     uint64_t escapeCooldownUntil_ = 0;
     std::string escapeHazard_;
+    // #pearl throw state (0 prepare, 1 aiming, 2 thrown, waiting for the teleport)
+    bool pearlBusy_ = false;
+    int pearlPhase_ = 0;
+    baritone::BlockPos pearlTarget_{};
+    int pearlPrevSlot_ = -1;
+    int pearlSlot_ = -1;
+    uint64_t pearlStartedTick_ = 0;
+    baritone::Vec3d pearlThrowPos_{};
+    baritone::Rotation pearlWanted_{};
     // autoEat state
     bool eating_ = false;
     int eatPrevSlot_ = -1;

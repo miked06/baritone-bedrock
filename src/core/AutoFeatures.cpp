@@ -765,6 +765,168 @@ bool Bot::tickEmergencyEscape() {
     return true;
 }
 
+// ------------------------------------------------------------ pearlThrow
+
+namespace {
+// Ender-pearl ballistics (Minecraft throwable constants): fixed launch speed,
+// gravity per tick, air drag. The pitch is scanned against a small simulation
+// so the pearl lands on the target block top.
+constexpr double kPearlSpeed = 1.5, kPearlGravity = 0.03, kPearlDrag = 0.99;
+
+Rotation pearlAim(const Vec3d& eye, const Vec3d& aim, const Vec3d& playerVel, float yaw) {
+    const float directPitch = rotation_utils::calcRotationFromVec3d(eye, aim).pitch;
+    float bestPitch = directPitch, bestScore = 1e18;
+    for (float pitch = -85.f; pitch <= 85.f; pitch += 0.5f) {
+        const Vec3d dir = rotation_utils::calcLookDirection(Rotation{yaw, pitch});
+        Vec3d pos{eye.x + dir.x * 0.5, eye.y + dir.y * 0.5, eye.z + dir.z * 0.5};
+        Vec3d vel{dir.x * kPearlSpeed + playerVel.x * 0.25, dir.y * kPearlSpeed + playerVel.y * 0.25,
+                  dir.z * kPearlSpeed + playerVel.z * 0.25};
+        double err = 1e12;
+        for (int t = 0; t < 400; ++t) {
+            vel.y -= kPearlGravity;
+            vel.x *= kPearlDrag;
+            vel.y *= kPearlDrag;
+            vel.z *= kPearlDrag;
+            pos.x += vel.x;
+            pos.y += vel.y;
+            pos.z += vel.z;
+            if (pos.y <= aim.y) {
+                const double dx = pos.x - aim.x, dz = pos.z - aim.z;
+                err = dx * dx + dz * dz;
+                break;
+            }
+            if (pos.y < eye.y - 80.0) break;
+        }
+        const double score = err + 0.001 * std::abs(pitch - directPitch);  // tie-break toward the direct arc
+        if (score < bestScore) {
+            bestScore = score;
+            bestPitch = pitch;
+        }
+    }
+    return {yaw, bestPitch};
+}
+}  // namespace
+
+bool Bot::startPearlThrow(const BlockPos& target, std::string& error) {
+    if (pearlBusy_) {
+        error = "a pearl throw is already in progress";
+        return false;
+    }
+    if (!player_.valid()) {
+        error = "no player in a world";
+        return false;
+    }
+    if (player_.countItem("minecraft:ender_pearl") <= 0) {
+        error = "no ender pearls in your inventory";
+        return false;
+    }
+    if (auto snapshot = platform::WorldTracker::get().snapshot()) {
+        BlockStateInterface blocks(snapshot);
+        // fall-damage-aware landing: never pearl onto lava or fire (the teleport
+        // itself resets fall distance, so height alone is not a hazard)
+        const BlockProps atTarget = blocks.props(target.x, target.y, target.z);
+        const BlockProps belowTarget = blocks.props(target.x, target.y - 1, target.z);
+        if (atTarget.fluid == Fluid::Lava || belowTarget.fluid == Fluid::Lava || atTarget.type == BlockType::Fire) {
+            error = "refusing to pearl onto lava or fire";
+            return false;
+        }
+    }
+    pearlTarget_ = target;
+    pearlBusy_ = true;
+    pearlPhase_ = 0;
+    pearlStartedTick_ = ticks_;
+    pearlPrevSlot_ = pearlSlot_ = -1;
+    return true;
+}
+
+bool Bot::tickPearlThrow() {
+    if (!pearlBusy_) return false;
+    auto& player = player_;
+    const auto finish = [&] {
+        if (pearlPrevSlot_ >= 0 && pearlSlot_ >= 0 && player.valid() && player.selectedSlot() == pearlSlot_)
+            player.selectSlot(pearlPrevSlot_);
+        pearlBusy_ = false;
+        pearlPhase_ = 0;
+        pearlPrevSlot_ = pearlSlot_ = -1;
+    };
+    if (!player.valid()) {
+        finish();
+        return false;
+    }
+    if (ticks_ - pearlStartedTick_ > 300) {
+        chat::error(std::format("Pearl throw to {} timed out", pearlTarget_));
+        finish();
+        return false;
+    }
+    if (pearlPhase_ == 0) {  // prepare: bring a pearl into the hand
+        if (player.inventoryMovePending()) return true;
+        const int selected = player.selectedSlot();
+        if (player.hotbar(selected).name == "minecraft:ender_pearl") {
+            pearlPrevSlot_ = selected;
+            pearlSlot_ = selected;
+            pearlPhase_ = 1;
+            return true;
+        }
+        if (pearlPrevSlot_ < 0) pearlPrevSlot_ = selected;
+        for (int i = 0; i < 9; ++i) {
+            if (player.hotbar(i).name != "minecraft:ender_pearl") continue;
+            pearlSlot_ = i;
+            player.selectSlot(i);
+            pearlPhase_ = 1;
+            return true;
+        }
+        for (int i = 9; i < 36; ++i) {  // swap one up from the main inventory
+            if (player.hotbar(i).name != "minecraft:ender_pearl") continue;
+            pearlSlot_ = selected;
+            if (!player.swapSlots(i, selected)) {
+                chat::error("Pearl throw: could not bring a pearl to the hand");
+                finish();
+                return false;
+            }
+            return true;
+        }
+        chat::error("Pearl throw: no ender pearl found");
+        finish();
+        return false;
+    }
+    if (pearlPhase_ == 1) {  // aiming: turn to the ballistic solution, then throw
+        if (player.slotChangePending()) return true;
+        const Vec3d eye = player.eyePosition();
+        const Vec3d aim{pearlTarget_.x + 0.5, pearlTarget_.y + 1.0, pearlTarget_.z + 0.5};
+        const float yaw = rotation_utils::calcRotationFromVec3d(eye, aim, player.rotation()).yaw;
+        pearlWanted_ = pearlAim(eye, aim, player.velocity(), yaw);
+        look_.updateTarget(pearlWanted_, true, false, player.rotation());
+        const Rotation rot = player.rotation();
+        float dyaw = std::abs(rot.yaw - pearlWanted_.yaw);
+        while (dyaw > 180.f) dyaw -= 360.f;
+        if (dyaw < 1.0f && std::abs(rot.pitch - pearlWanted_.pitch) < 1.0f) {
+            releaseControl();  // stand still so the throw is not skewed by movement
+            pearlThrowPos_ = player.position();
+            if (player.useHeldItem()) {
+                pearlPhase_ = 2;
+                pearlStartedTick_ = ticks_;
+                logger::debug("pearl: thrown at {}, yaw {:.1f} pitch {:.1f}", pearlTarget_, pearlWanted_.yaw,
+                              pearlWanted_.pitch);
+            }
+        }
+        return true;
+    }
+    // phase 2: the teleport is a sudden position jump from the throw spot
+    const Vec3d pos = player.position();
+    const double jumped = (pos.x - pearlThrowPos_.x) * (pos.x - pearlThrowPos_.x) +
+                          (pos.z - pearlThrowPos_.z) * (pos.z - pearlThrowPos_.z);
+    if (jumped > 4.0) {
+        const double dx = pos.x - (pearlTarget_.x + 0.5), dz = pos.z - (pearlTarget_.z + 0.5);
+        const double err = std::sqrt(dx * dx + dz * dz);
+        chat::info(std::format("Pearl landed {:.1} blocks from {} at {},{},{}", err, pearlTarget_,
+                               static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y)),
+                               static_cast<int>(std::floor(pos.z))));
+        finish();
+        return false;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------- autoWaterClutch
 
 void Bot::resetClutch(bool restoreSlot) {
@@ -938,6 +1100,13 @@ void Bot::resetAutoFeatures() {
     }
     submergedTicks_ = 0;
     escapeCooldownUntil_ = 0;
+    if (pearlBusy_) {
+        if (pearlPrevSlot_ >= 0 && pearlSlot_ >= 0 && player_.valid() && player_.selectedSlot() == pearlSlot_)
+            player_.selectSlot(pearlPrevSlot_);
+        pearlBusy_ = false;
+        pearlPhase_ = 0;
+        pearlPrevSlot_ = pearlSlot_ = -1;
+    }
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
 }
