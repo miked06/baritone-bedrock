@@ -432,6 +432,7 @@ void Bot::onTick(void* level) {
 
     bool dead = player->isDead();
     if (dead && !wasDead_) onDeath(*player);
+    if (!dead && wasDead_) onRespawn();
     wasDead_ = dead;
     if (dead) return;  // death screen: nothing to drive
     bool sleeping = player->isSleeping();
@@ -683,6 +684,18 @@ std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> Bot::selectionBox
     std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> out;
     for (const auto& sel : baritone_->selections().all()) out.emplace_back(sel.pos1, sel.pos2);
     return out;
+}
+
+// After a respawn: optionally walk back to the death spot, pick up the
+// drops and re-equip the active loadout (see DeathRecoveryProcess).
+void Bot::onRespawn() {
+    if (!baritone::Settings::get().deathRecovery || !baritone_) return;
+    auto wp = waypoints_.find("death");
+    if (!wp) return;
+    if (wp->dimension != platform::WorldTracker::get().dimension()) return;
+    cancelAll();
+    chat::info(std::format("Respawned; recovering items at death location ({})", wp->pos));
+    baritone_->deathRecovery().start(wp->pos);
 }
 
 // Baritone's MemoryBehavior: a "bed" waypoint on the bed the player uses.

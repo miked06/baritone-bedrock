@@ -280,6 +280,7 @@ Stations (crafting table, furnace, enchanting table, anvil, grindstone, chests..
 |---|---|
 | `#survival on\|off`, `#survival home x y z`, `#survival threshold food health` | Eat safe food, retreat from nearby hostiles and return home for supplies. |
 | `#autototem on\|off\|status` | Keep a totem of undying in the offhand, refilling it from the inventory when missing or popped (setting `autoTotem`, off by default). |
+| `#deathrecovery on\|off\|status` | After respawning, walk back to the death location, pick up the dropped items and re-equip the active loadout (setting `deathRecovery`, off by default). |
 | `#cure` / `#cure status` / `#cure stop` | Cure the nearest zombie villager: throws a splash weakness potion at it, feeds a golden apple and waits at a distance until it turns back into a villager. Both items must be in the inventory (main-inventory stacks are swapped into the hotbar). |
 | `#maintenance on [remainingPercent]\|off\|check` | Automatically replace worn tools with spares through confirmed swaps; pauses if no suitable spare is available. |
 | `#afk on\|off\|status` | Hop periodically so an idle session is not kicked (pauses while the bot works). |

@@ -84,6 +84,18 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         bot.saveSettings();
         chat::info(std::format("Auto totem {}", settings.autoTotem ? "on: totems are kept in the offhand" : "off"));
     }});
+    manager.add({{"deathrecovery"}, "deathrecovery on|off|status", "After respawning, walk back to the death location, pick up drops and re-equip the active loadout (setting deathRecovery)", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #deathrecovery on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Death recovery {}", settings.deathRecovery ? "on" : "off"));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #deathrecovery on|off|status");
+        settings.deathRecovery = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Death recovery {}", settings.deathRecovery ? "on: items are recovered automatically after respawn" : "off"));
+    }});
     manager.add({{"afk"}, "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #afk on|off|status");
         if (args[0] == "on") { bot.setAfk(true); chat::info("AFK mode on: a small hop every ~10 seconds while nothing else runs"); }

@@ -281,6 +281,7 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `manualAutoTool` | boolean | `true` | Switch to the best hotbar tool when you start breaking a block by hand |
 | `manualAutoToolSwitchBack` | boolean | `true` | Return to the previous slot after manual mining stops |
 | `autoTotem` | boolean | `false` | Keep a totem of undying in the offhand, refilling it when missing or popped |
+| `deathRecovery` | boolean | `false` | After respawning, walk back to the death location, pick up drops and re-equip the active loadout |
 | `autoEat` | boolean | `true` | Eat the most filling safe hotbar food when hungry |
 | `autoEatBelow` | integer | `12` | Food level below which autoEat eats |
 | `autoWaterClutch` | boolean | `true` | Place a water bucket just before landing and pick it up |

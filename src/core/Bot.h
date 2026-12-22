@@ -163,6 +163,7 @@ private:
     void bindWorldPlayer(sdk::LocalPlayer* player);
     void applyOutput(const baritone::MovementState& out, bool active);
     void onDeath(sdk::LocalPlayer& player);
+    void onRespawn();
     std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> selectionBoxes() const;
     bool wasDead_ = false;
     bool wasSleeping_ = false;

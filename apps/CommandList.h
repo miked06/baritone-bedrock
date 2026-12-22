@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 125> panelCommands{{
+inline constexpr std::array<PanelCommand, 126> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -29,6 +29,7 @@ inline constexpr std::array<PanelCommand, 125> panelCommands{{
     {"cost", "cost", "Dev: show movement costs from the player's position"},
     {"craft", "craft <plan item count | auto station item count | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions"},
     {"cure", "cure; status; stop", "Cure the nearest zombie villager: splash weakness, feed a golden apple and wait for the cure (items must be in the inventory)"},
+    {"deathrecovery", "deathrecovery on|off|status", "After respawning, walk back to the death location, pick up drops and re-equip the active loadout (setting deathRecovery)"},
     {"debug", "debug", "Show data read from the game (check offsets)"},
     {"doctor", "doctor", "Read compatibility and module prerequisites without changing game state"},
     {"ecs", "ecs <Component...>", "Dev: check whether the player has these EnTT components (e.g. IsDeadFlagComponent)"},

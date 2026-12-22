@@ -21,7 +21,7 @@ native function relocated in the current game dump first (see
 | Feature | Why / notes | Effort |
 |---|---|---|
 | ~~Auto-totem / offhand management~~ **Done (2026-12-21)** | `#autototem`/`autoTotem` setting keeps a totem in the offhand (screen-path transfer to network slot 1, verified live), refilling after a pop. Shield/food offhand policies remain future work. | S |
-| Full death recovery | On respawn: return to the `death` waypoint, pick up the dropped items, re-equip the saved loadout. (The waypoint itself exists; the automated return loop does not.) | S |
+| ~~Full death recovery~~ **Done (2026-12-22)** | `#deathrecovery`/`deathRecovery` setting: on respawn the bot walks back to the death waypoint, picks up the drops and equips the active loadout. Verified live end to end. | S |
 | Effect management | Drink milk to clear negative effects; self-buff fire resistance in the Nether, water breathing and night vision when useful. | S |
 | Auto-equipment | Wear the best available armor, replace worn pieces, and preferred mending order. Extends `#maintenance` (tools) to armor. | S |
 | Shield block assist | Raise/lower the shield against projectiles and melee threats, with manual override like `manualAutoTool`. | S |
