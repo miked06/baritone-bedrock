@@ -32,6 +32,7 @@ struct HotbarStack {
     std::string stackKey;
     std::vector<std::pair<int, int>> enchantments;
     std::string customName;
+    int potionData = -1;  // Bedrock potion data value, -1 for non-potions
     bool empty() const { return count == 0 || name.empty(); }
 };
 
@@ -159,6 +160,7 @@ public:
     virtual std::string enchantError() const { return {}; }
     // Amplifier (0 = level I) of an active effect ("haste", "mining_fatigue"), -1 if none.
     virtual int effectAmplifier(std::string_view) const { return -1; }
+    virtual int effectDuration(std::string_view) const { return -1; }
     virtual bool useHeldItem() { return false; }
     // Uses the held item on the first block the game targets, checked every frame, for about
     // the next tick (call it every tick to keep it on). Water bucket clutch: at full speed a

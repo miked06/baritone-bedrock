@@ -517,6 +517,7 @@ void Bot::onTick(void* level) {
 
     if (tickAutoEat()) return;  // eating interrupts other processes for this tick
     tickAutoTotem();
+    if (tickAutoEffects()) return;  // drinking interrupts other processes for this tick
     tickWaterClutch();
 
     if (jumpTicks_ > 0) {

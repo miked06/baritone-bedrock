@@ -291,6 +291,7 @@ struct Color {
     X(bool, manualAutoToolSwitchBack, true, "Return to the previous slot after manual mining stops") \
     X(bool, autoTotem, false, "Keep a totem of undying in the offhand, refilling it when it pops or is missing") \
     X(bool, deathRecovery, false, "After respawning, walk back to the death location, pick up drops and re-equip the active loadout") \
+    X(bool, autoEffects, false, "Manage effects: milk away negatives, drink fire resistance in the Nether, water breathing in water and night vision in darkness") \
     X(bool, autoEat, true, "Eat the most filling safe hotbar food when hungry") \
     X(int, autoEatBelow, 12, "Food level below which autoEat eats") \
     X(bool, autoWaterClutch, true, "Place a water bucket just before landing and pick it up") \

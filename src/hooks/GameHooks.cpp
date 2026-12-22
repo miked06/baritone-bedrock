@@ -229,6 +229,46 @@ bool targetingBlock() {
     return dx * dx + dy * dy + dz * dz <= reach * reach;
 }
 
+// Center of the largest visible window of this process, in client pixels.
+// The MouseDevice's stored coordinates go stale (they do not follow cursor
+// warps), and a stale point over the hotbar makes the game swallow synthetic
+// clicks instead of using the held item; the crosshair is at the center.
+std::pair<short, short> clientCenter(short fallbackX, short fallbackY) {
+    static std::pair<short, short> cached{0, 0};
+    if (cached.first > 0 && cached.second > 0) return cached;
+    struct Ctx {
+        DWORD pid;
+        HWND best;
+        LONG bestArea;
+    } ctx{GetCurrentProcessId(), nullptr, 0};
+    EnumWindows(
+        [](HWND hwnd, LPARAM lp) {
+            auto* c = reinterpret_cast<Ctx*>(lp);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
+            RECT rc{};
+            if (GetClientRect(hwnd, &rc)) {
+                const LONG area = (rc.right - rc.left) * (rc.bottom - rc.top);
+                if (area > c->bestArea) {
+                    c->bestArea = area;
+                    c->best = hwnd;
+                }
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+    if (ctx.best) {
+        RECT rc{};
+        GetClientRect(ctx.best, &rc);
+        cached = {static_cast<short>((rc.right - rc.left) / 2), static_cast<short>((rc.bottom - rc.top) / 2)};
+        logger::debug("holdUse: client center {},{} ({}x{})", cached.first, cached.second, rc.right - rc.left,
+                      rc.bottom - rc.top);
+        return cached;
+    }
+    return {fallbackX, fallbackY};
+}
+
 bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
     hooks::Guard guard;
     if (hooks::stopping()) return g_mouseInput(a1, a2, a3);
@@ -247,7 +287,9 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
         if (GetTickCount64() < g_holdUseUntil.load()) {
             if (g_pressedButton == 2) return;
             if (!g_pressedButton) {
-                feed(device, 2, 1, x, y, 0, 0, 0, false);
+                const auto [cx, cy] = clientCenter(x, y);
+                logger::debug("holdUse: feeding right-press down at {},{}", cx, cy);
+                feed(device, 2, 1, cx, cy, 0, 0, 0, false);
                 g_pressedButton = 2; g_pressedAt = GetTickCount64(); return;
             }
         }

@@ -196,6 +196,7 @@ private:
     // Manual-play automation (autoEat, autoWaterClutch, lookingAtHud, render scans).
     bool tickAutoEat();          // true when eating consumed this tick
     void tickAutoTotem();
+    bool tickAutoEffects();         // true when drinking consumed this tick
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -208,6 +209,16 @@ private:
     bool gatherAfterSurvey_ = false;
     std::vector<std::string> gatherPendingChests_;
     uint64_t totemCooldownUntil_ = 0;
+    // autoEffects state
+    bool effectBusy_ = false;
+    bool effectMilk_ = false;
+    int effectPrevSlot_ = -1;
+    int effectSlot_ = -1;
+    int effectCountBefore_ = 0;
+    uint64_t effectStartedTick_ = 0;
+    uint64_t effectCooldownUntil_ = 0;
+    std::string effectName_;      // effect being applied (readable name), empty for milk
+    std::string effectItemName_;  // item being consumed (for count tracking)
     // autoEat state
     bool eating_ = false;
     int eatPrevSlot_ = -1;

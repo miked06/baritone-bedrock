@@ -223,6 +223,8 @@ baritone::HotbarStack describe(const sdk::ItemStack* stack, bool transferDetails
     if (!stack || stack->empty()) return out;
     out.name = stack->item()->name();
     out.count = stack->count();
+    if (out.name == "minecraft:potion" || out.name == "minecraft:splash_potion" || out.name == "minecraft:lingering_potion")
+        out.potionData = stack->potionData();
     if (transferDetails) {
         out.maxStackSize = stack->maxStackSize();
         out.stackKey = stack->plainStackKey();
@@ -261,16 +263,28 @@ bool GamePlayerContext::isFlying() const {
     return player_ && player_->isFlying();
 }
 
+namespace {
+// Bedrock effect ids by name.
+constexpr std::pair<std::string_view, uint32_t> effectIds[] = {
+    {"speed", 1}, {"slowness", 2}, {"haste", 3}, {"mining_fatigue", 4}, {"strength", 5},
+    {"jump_boost", 8}, {"nausea", 9}, {"resistance", 11}, {"fire_resistance", 12},
+    {"water_breathing", 13}, {"invisibility", 14}, {"blindness", 15}, {"night_vision", 16},
+    {"hunger", 17}, {"weakness", 18}, {"poison", 19}, {"wither", 20}, {"fatal_poison", 25},
+    {"levitation", 24}, {"conduit_power", 26}, {"slow_falling", 27},
+};
+}  // namespace
+
 int GamePlayerContext::effectAmplifier(std::string_view effect) const {
-    // Bedrock effect ids
-    static constexpr std::pair<std::string_view, uint32_t> ids[] = {
-        {"speed", 1}, {"slowness", 2}, {"haste", 3}, {"mining_fatigue", 4}, {"strength", 5},
-        {"jump_boost", 8}, {"water_breathing", 13}, {"invisibility", 14}, {"night_vision", 16},
-        {"levitation", 24}, {"conduit_power", 26}, {"slow_falling", 27},
-    };
     if (!player_) return -1;
-    for (auto [name, id] : ids)
+    for (auto [name, id] : effectIds)
         if (name == effect) return player_->effectAmplifier(id);
+    return -1;
+}
+
+int GamePlayerContext::effectDuration(std::string_view effect) const {
+    if (!player_) return -1;
+    for (auto [name, id] : effectIds)
+        if (name == effect) return player_->effectDurationTicks(id);
     return -1;
 }
 

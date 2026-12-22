@@ -71,6 +71,23 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         try { cure.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info("Curing started: stand near a zombie villager with a splash weakness potion and a golden apple");
     }});
+    manager.add({{"autoeffects"}, "autoeffects on|off|status", "Manage effects: milk away negatives, drink fire resistance in the Nether, water breathing in water and night vision in darkness (setting autoEffects)", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #autoeffects on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Auto effects {} (fire resistance {}, water breathing {}, night vision {}, poison {})",
+                                   settings.autoEffects ? "on" : "off",
+                                   bot.player().valid() ? bot.player().effectAmplifier("fire_resistance") : -1,
+                                   bot.player().valid() ? bot.player().effectAmplifier("water_breathing") : -1,
+                                   bot.player().valid() ? bot.player().effectAmplifier("night_vision") : -1,
+                                   bot.player().valid() ? bot.player().effectAmplifier("poison") : -1));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #autoeffects on|off|status");
+        settings.autoEffects = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Auto effects {}", settings.autoEffects ? "on" : "off"));
+    }});
     manager.add({{"autototem"}, "autototem on|off|status", "Keep a totem of undying in the offhand (refills it when missing or popped); same as #set autoTotem", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #autototem on|off|status");
         auto& settings = baritone::Settings::get();

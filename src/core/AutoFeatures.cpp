@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <unordered_set>
@@ -207,6 +208,113 @@ void Bot::tickAutoTotem() {
     logger::debug("autoTotem: moving totem from slot {} into the offhand", slot);
 }
 
+// ----------------------------------------------------------- autoEffects
+
+bool Bot::tickAutoEffects() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto finish = [&] {
+        player.holdUseItem(false);
+        if (effectPrevSlot_ >= 0 && player.selectedSlot() == effectSlot_) player.selectSlot(effectPrevSlot_);
+        effectBusy_ = false;
+        effectPrevSlot_ = effectSlot_ = -1;
+        effectCooldownUntil_ = ticks_ + 100;
+    };
+    if (effectBusy_) {
+        if (!settings.autoEffects || !player.valid() || player.isCreative()) {
+            finish();
+            return false;
+        }
+        if (player.containerOpen()) {
+            player.holdUseItem(false);
+            effectStartedTick_ = ticks_;  // an open screen pauses drinking, not the timeout budget
+            return true;  // paused while a screen is open
+        }
+        static constexpr const char* negatives[] = {"slowness", "mining_fatigue", "blindness", "hunger",
+                                                    "weakness", "poison", "wither", "fatal_poison", "nausea"};
+        const bool satisfied = effectMilk_
+            ? std::ranges::none_of(negatives, [&](const char* e) { return player.effectAmplifier(e) >= 0; })
+            : player.effectDuration(effectName_) >= 0;
+        const bool consumed = player.countItem(effectItemName_) < effectCountBefore_;
+        const bool timedOut = ticks_ - effectStartedTick_ > 200;
+        const bool slotEmpty = effectSlot_ < 0 || player.hotbar(effectSlot_).empty();
+        if (satisfied || consumed || timedOut || slotEmpty) {
+            logger::debug("autoEffects: {} finished (satisfied={} consumed={} timeout={} slotEmpty={} inWater={} containerOpen={})",
+                          effectName_.empty() ? effectItemName_ : effectName_, satisfied, consumed, timedOut, slotEmpty,
+                          player.isInWater(), player.containerOpen());
+            finish();
+            return false;
+        }
+        if (!player.slotChangePending() && player.selectedSlot() == effectSlot_) player.holdUseItem(true);
+        return true;  // drinking consumes the tick, like eating
+    }
+    if (!settings.autoEffects || !player.valid() || player.isCreative() || player.containerOpen() ||
+        player.inventoryMovePending() || player.slotChangePending() || ticks_ < effectCooldownUntil_)
+        return false;
+
+    const auto findHotbar = [&](const auto& pred) {
+        for (int slot = 0; slot < 9; ++slot) {
+            const auto stack = player.hotbar(slot);
+            if (!stack.empty() && pred(stack)) return slot;
+        }
+        return -1;
+    };
+    static constexpr const char* negatives[] = {"slowness", "mining_fatigue", "blindness", "hunger",
+                                                "weakness", "poison", "wither", "fatal_poison", "nausea"};
+    const bool anyNegative = std::ranges::any_of(negatives, [&](const char* e) { return player.effectAmplifier(e) >= 0; });
+    const bool anyManagedBuff = player.effectAmplifier("fire_resistance") >= 0 ||
+                                player.effectAmplifier("water_breathing") >= 0 ||
+                                player.effectAmplifier("night_vision") >= 0;
+    const int dimension = platform::WorldTracker::get().dimension();
+    const auto undergroundDark = [&] {
+        auto snapshot = platform::WorldTracker::get().snapshot();
+        if (!snapshot) return false;
+        BlockStateInterface blocks(snapshot);
+        const BlockPos feet = baritone_->playerFeet();
+        for (int y = feet.y + 3; y <= feet.y + 18; ++y)
+            if (blocks.props(feet.x, y, feet.z).type == BlockType::Air) return false;
+        return true;
+    };
+    const auto isPotion = [](const HotbarStack& s, std::initializer_list<int> datas) {
+        return s.name == "minecraft:potion" &&
+               std::ranges::find(datas, s.potionData) != datas.end();
+    };
+
+    int slot = -1;
+    std::string effect, why;
+    bool milk = false;
+    if (anyNegative && !anyManagedBuff) {
+        slot = findHotbar([](const HotbarStack& s) { return s.name == "minecraft:milk_bucket"; });
+        if (slot >= 0) { milk = true; why = "drinking milk to clear negative effects"; }
+    }
+    if (slot < 0 && dimension == 1 && player.effectAmplifier("fire_resistance") < 0) {
+        slot = findHotbar([&](const HotbarStack& s) { return isPotion(s, {12, 13}); });
+        if (slot >= 0) { effect = "fire_resistance"; why = "drinking fire resistance for the Nether"; }
+    }
+    if (slot < 0 && player.isInWater() && player.effectAmplifier("water_breathing") < 0) {
+        slot = findHotbar([&](const HotbarStack& s) { return isPotion(s, {19, 20}); });
+        if (slot >= 0) { effect = "water_breathing"; why = "drinking water breathing"; }
+    }
+    if (slot < 0 && player.effectAmplifier("night_vision") < 0 && (dimension != 0 || undergroundDark())) {
+        slot = findHotbar([&](const HotbarStack& s) { return isPotion(s, {5, 6}); });
+        if (slot >= 0) { effect = "night_vision"; why = "drinking night vision"; }
+    }
+    if (slot < 0) return false;
+
+    effectPrevSlot_ = player.selectedSlot();
+    effectSlot_ = slot;
+    effectMilk_ = milk;
+    effectName_ = effect;
+    effectItemName_ = player.hotbar(slot).name;
+    effectCountBefore_ = player.countItem(player.hotbar(slot).name);
+    effectBusy_ = true;
+    effectStartedTick_ = ticks_;
+    releaseControl();
+    player.selectSlot(slot);
+    logger::debug("autoEffects: {} ({} from slot {})", why, player.hotbar(slot).name, slot);
+    return true;
+}
+
 // ---------------------------------------------------------- autoWaterClutch
 
 void Bot::resetClutch(bool restoreSlot) {
@@ -342,6 +450,14 @@ void Bot::resetAutoFeatures() {
         eatPrevSlot_ = eatSlot_ = -1;
     }
     totemCooldownUntil_ = 0;
+    if (effectBusy_) {
+        player_.holdUseItem(false);
+        if (effectPrevSlot_ >= 0 && player_.valid() && player_.selectedSlot() == effectSlot_)
+            player_.selectSlot(effectPrevSlot_);
+        effectBusy_ = false;
+        effectPrevSlot_ = effectSlot_ = -1;
+    }
+    effectCooldownUntil_ = 0;
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
 }
@@ -358,6 +474,12 @@ std::string Bot::autoDiagText() {
                            tool.userOverride ? " (you changed slot; leaving it alone)" : "");
     else
         out += "  not switching right now\n";
+    out += std::format("Auto effects: {} (fire resistance {}, water breathing {}, night vision {}, poison {})\n",
+                       settings.autoEffects ? "on" : "off",
+                       player_.valid() ? player_.effectAmplifier("fire_resistance") : -1,
+                       player_.valid() ? player_.effectAmplifier("water_breathing") : -1,
+                       player_.valid() ? player_.effectAmplifier("night_vision") : -1,
+                       player_.valid() ? player_.effectAmplifier("poison") : -1);
     out += std::format("Auto totem: {} (offhand {})\n", settings.autoTotem ? "on" : "off",
                        player_.valid() ? player_.offhand().name : std::string("?"));
     out += std::format("Auto eat: {} below {} (food {}{})\n", settings.autoEat ? "on" : "off", settings.autoEatBelow,

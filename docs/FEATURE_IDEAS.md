@@ -22,7 +22,7 @@ native function relocated in the current game dump first (see
 |---|---|---|
 | ~~Auto-totem / offhand management~~ **Done (2026-12-21)** | `#autototem`/`autoTotem` setting keeps a totem in the offhand (screen-path transfer to network slot 1, verified live), refilling after a pop. Shield/food offhand policies remain future work. | S |
 | ~~Full death recovery~~ **Done (2026-12-22)** | `#deathrecovery`/`deathRecovery` setting: on respawn the bot walks back to the death waypoint, picks up the drops and equips the active loadout. Verified live end to end. | S |
-| Effect management | Drink milk to clear negative effects; self-buff fire resistance in the Nether, water breathing and night vision when useful. | S |
+| ~~Effect management~~ **Done (2026-12-22)** | `#autoeffects`/`autoEffects` setting: drinks milk to clear negative effects (unless a managed buff is up), fire resistance in the Nether, water breathing in water and night vision underground/outside the Overworld. Verified live for milk, water breathing (submerged, game focused) and night vision. MobEffects stride corrected to 0xA8 on 26.71. | S |
 | Auto-equipment | Wear the best available armor, replace worn pieces, and preferred mending order. Extends `#maintenance` (tools) to armor. | S |
 | Shield block assist | Raise/lower the shield against projectiles and melee threats, with manual override like `manualAutoTool`. | S |
 | Emergency escape | Get out of lava, drowning water, powder snow, cobwebs and off ledges (void) — a reflex layer above pathfinding. | M |

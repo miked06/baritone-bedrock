@@ -61,9 +61,11 @@ inline constexpr uint8_t ContainerType_Armor = 18;
 // default {min, max, value} at +0x68, current {min, max, value} at +0x74. Attribute: +0x08
 // HashedString {u64 hash, std::string name}.
 inline constexpr std::ptrdiff_t Attributes_instances = 0x18;
-// MobEffectsComponent: vector<MobEffectInstance> indexed by effect id (0x90 bytes each; id 0 =
-// no effect). MobEffectInstance: +0 u32 id, +4 int duration (ticks), +0x20 int amplifier.
-inline constexpr std::size_t MobEffectInstance_size = 0x90;
+// MobEffectsComponent: vector<MobEffectInstance> indexed by effect id (id 0 =
+// no effect). MobEffectInstance on 26.71: 0xA8 bytes (was 0x90); +0 u32 id,
+// +4 int duration (ticks), +0x20 int amplifier (measured live: haste amp 1
+// reads 01 00 00 00 there, amp 5 reads 05 00 00 00).
+inline constexpr std::size_t MobEffectInstance_size = 0xA8;
 inline constexpr std::ptrdiff_t MobEffectInstance_duration = 0x04;
 inline constexpr std::ptrdiff_t MobEffectInstance_amplifier = 0x20;
 inline constexpr std::size_t AttributeInstance_size = 0x88;

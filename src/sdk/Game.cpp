@@ -422,6 +422,14 @@ std::vector<std::pair<int, int>> ItemStack::enchants() const {
     return out;
 }
 
+int ItemStack::potionData() const {
+    if (empty()) return -1;
+    const auto* tag = compoundGet(mem::member<const void*>(this, offsets::ItemStack_userData), "Potion");
+    if (tag) return shortOrByte(tag);
+    // 1.26 component potions may carry the type only as the stack aux value.
+    return mem::member<uint16_t>(this, 0x20);
+}
+
 std::string ItemStack::customName() const {
     if (empty()) return {};
     const auto* display = compoundGet(mem::member<const void*>(this, offsets::ItemStack_userData), "display");

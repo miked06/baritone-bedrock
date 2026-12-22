@@ -111,6 +111,7 @@ public:
     baritone::TransferState enchantState() const override { return enchantState_; }
     std::string enchantError() const override { return enchantError_; }
     int effectAmplifier(std::string_view effect) const override;
+    int effectDuration(std::string_view effect) const override;
     bool swapSlots(int slotA, int slotB) override;
     bool mergeInventorySlots(int slotA, int slotB, int count);
     bool inventoryMovePending() const override {
