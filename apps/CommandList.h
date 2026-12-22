@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 128> panelCommands{{
+inline constexpr std::array<PanelCommand, 129> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -109,6 +109,7 @@ inline constexpr std::array<PanelCommand, 128> panelCommands{{
     {"sel", "sel <pos1|pos2 [x y z] | clear | undo | set|walls|shell|sphere|hsphere <block> | cylinder|hcylinder <block> [axis] | ", "cleararea | replace <from...> <to> | copy|paste [x y z] | expand|contract|shift [a|newest|oldest] <dir> <n>>"},
     {"set", "set [list|modified [filter] [page]] | set <name> [value] | set toggle <name> | set reset <name|all> | set save|load [file]", "Show or change a setting (same names as Baritone)"},
     {"sethome", "sethome", "Save your current position as home"},
+    {"shieldassist", "shieldassist on|off|status", "Raise the offhand shield against nearby melee threats and incoming projectiles (the shield must be in the offhand; moving it back overrides until the threat clears); same as #set shieldAssist"},
     {"shulker", "shulker <inspect slot|withdraw slot item count x y z|status>", "Inspect or withdraw supplies from a portable shulker box in the hotbar"},
     {"slot", "slot <0-8>", "Dev: select a hotbar slot"},
     {"smelt", "smelt station input output count fuel fuelCount", "Load an empty registered furnace, wait for a one-to-one recipe and collect the output"},

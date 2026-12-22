@@ -88,6 +88,25 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         bot.saveSettings();
         chat::info(std::format("Auto effects {}", settings.autoEffects ? "on" : "off"));
     }});
+    manager.add({{"shieldassist"}, "shieldassist on|off|status", "Raise the offhand shield against nearby melee threats and incoming projectiles (the shield must be in the offhand; moving it back overrides until the threat clears); same as #set shieldAssist", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #shieldassist on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            int shieldSlot = -1;
+            for (int i = 0; i < 36; ++i)
+                if (bot.player().hotbar(i).name == "minecraft:shield") shieldSlot = i;
+            const bool offhandShield = bot.player().offhand().name == "minecraft:shield";
+            std::string where = "none found";
+            if (offhandShield) where = "offhand";
+            else if (shieldSlot >= 0) where = std::format("inventory slot {} (put it in the offhand with F to block)", shieldSlot);
+            chat::info(std::format("Shield assist {} (shield: {})", settings.shieldAssist ? "on" : "off", where));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #shieldassist on|off|status");
+        settings.shieldAssist = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Shield assist {}", settings.shieldAssist ? "on" : "off"));
+    }});
     manager.add({{"autoequip"}, "autoequip on|off|status", "Automatically wear the best available armor, replacing worn pieces (mending preferred); same as #set autoEquip", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #autoequip on|off|status");
         auto& settings = baritone::Settings::get();

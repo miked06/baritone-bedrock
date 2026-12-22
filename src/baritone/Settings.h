@@ -293,6 +293,7 @@ struct Color {
     X(bool, deathRecovery, false, "After respawning, walk back to the death location, pick up drops and re-equip the active loadout") \
     X(bool, autoEffects, false, "Manage effects: milk away negatives, drink fire resistance in the Nether, water breathing in water and night vision in darkness") \
     X(bool, autoEquip, false, "Automatically wear the best available armor, replacing worn pieces (mending preferred)") \
+    X(bool, shieldAssist, false, "Raise the shield against nearby melee threats and incoming projectiles") \
     X(bool, autoEat, true, "Eat the most filling safe hotbar food when hungry") \
     X(int, autoEatBelow, 12, "Food level below which autoEat eats") \
     X(bool, autoWaterClutch, true, "Place a water bucket just before landing and pick it up") \

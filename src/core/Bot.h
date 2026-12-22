@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "baritone/Baritone.h"
@@ -198,6 +199,7 @@ private:
     void tickAutoTotem();
     bool tickAutoEffects();         // true when drinking consumed this tick
     bool tickAutoEquip();           // true while an equip sequence owns the tick
+    bool tickShieldAssist();        // true while the shield is raised
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -231,6 +233,15 @@ private:
     std::string equipWornBefore_;
     uint64_t equipStartedTick_ = 0;
     uint64_t equipCooldownUntil_ = 0;
+    // shieldAssist state
+    bool shieldBlocking_ = false;
+    bool shieldOffhand_ = false;
+    bool shieldOverride_ = false;  // the user changed slot mid-block: stay lowered until the threat clears
+    int shieldSlot_ = -1;
+    int shieldPrevSlot_ = -1;
+    int shieldNoThreatTicks_ = 0;
+    std::string shieldThreat_;
+    std::unordered_map<uint64_t, baritone::Vec3d> shieldPrevPos_;
     // autoEat state
     bool eating_ = false;
     int eatPrevSlot_ = -1;

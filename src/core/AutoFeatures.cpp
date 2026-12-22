@@ -484,6 +484,124 @@ bool Bot::tickAutoEquip() {
     return false;
 }
 
+// --------------------------------------------------------- shieldAssist
+
+bool Bot::tickShieldAssist() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto lower = [&](bool restoreSlot) {
+        player.holdUseItem(false);
+        if (restoreSlot && !shieldOffhand_ && shieldPrevSlot_ >= 0 && shieldSlot_ >= 0 &&
+            player.valid() && player.selectedSlot() == shieldSlot_)
+            player.selectSlot(shieldPrevSlot_);
+        shieldBlocking_ = false;
+        shieldOffhand_ = false;
+        shieldSlot_ = shieldPrevSlot_ = -1;
+        shieldNoThreatTicks_ = 0;
+    };
+    if (!settings.shieldAssist || !player.valid() || player.isCreative()) {
+        if (shieldBlocking_) lower(true);
+        shieldPrevPos_.clear();
+        shieldOverride_ = false;
+        return false;
+    }
+
+    // --- threat scan (also keeps the per-entity positions for projectile velocity)
+    static const std::unordered_set<std::string> hostiles = {
+        "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager",
+        "minecraft:skeleton", "minecraft:stray", "minecraft:wither_skeleton", "minecraft:spider",
+        "minecraft:cave_spider", "minecraft:creeper", "minecraft:enderman", "minecraft:blaze",
+        "minecraft:ghast", "minecraft:phantom", "minecraft:pillager", "minecraft:vindicator",
+        "minecraft:ravager", "minecraft:evoker", "minecraft:vex", "minecraft:warden",
+        "minecraft:silverfish", "minecraft:endermite", "minecraft:zombified_piglin",
+        "minecraft:magma_cube", "minecraft:hoglin", "minecraft:piglin", "minecraft:breeze",
+    };
+    const auto isProjectile = [](std::string_view type) {
+        return type.contains("arrow") || type == "minecraft:thrown_trident" || type == "minecraft:fireball" ||
+               type == "minecraft:small_fireball" || type == "minecraft:dragon_fireball" ||
+               type == "minecraft:wither_skull" || type == "minecraft:shulker_bullet" ||
+               type == "minecraft:llama_spit" || type == "minecraft:breeze_wind_charge";
+    };
+    const Vec3d me = player.position();
+    bool threat = false;
+    std::string label;
+    std::unordered_map<uint64_t, Vec3d> next;
+    for (const auto& e : player.entities()) {
+        if (e.dead || e.isPlayer || e.id == 0) continue;
+        next[e.id] = e.position;
+        const double dx = me.x - e.position.x, dy = me.y + 1.0 - (e.position.y + 0.9), dz = me.z - e.position.z;
+        const double dist2 = dx * dx + dy * dy + dz * dz;
+        if (!threat && isProjectile(e.type) && dist2 < 64.0) {
+            bool incoming = dist2 < 9.0;
+            if (const auto it = shieldPrevPos_.find(e.id); it != shieldPrevPos_.end()) {
+                const double vx = e.position.x - it->second.x, vy = e.position.y - it->second.y,
+                             vz = e.position.z - it->second.z;
+                incoming = incoming || vx * dx + vy * dy + vz * dz > 0.0;  // moving toward the player
+            }
+            if (incoming) {
+                threat = true;
+                label = e.type;
+            }
+        }
+        if (!threat && hostiles.contains(e.type) && dist2 < 20.25) {  // within 4.5 blocks
+            threat = true;
+            label = e.type;
+        }
+    }
+    shieldPrevPos_ = std::move(next);
+    shieldThreat_ = threat ? label : std::string{};
+
+    if (shieldBlocking_) {
+        if (player.containerOpen()) {
+            lower(true);
+            return false;
+        }
+        if (player.offhand().name != "minecraft:shield") {
+            // manual override: the shield left the offhand (swap key F, autoTotem, ...)
+            lower(false);
+            shieldOverride_ = true;
+            logger::debug("shieldAssist: lowered after the shield left the offhand");
+            return false;
+        }
+        if (threat) {
+            shieldNoThreatTicks_ = 0;
+            player.holdUseItem(true);
+            return true;
+        }
+        if (++shieldNoThreatTicks_ > 10) {
+            lower(true);
+            shieldOverride_ = false;
+            logger::debug("shieldAssist: lowered, no threat");
+            return false;
+        }
+        player.holdUseItem(true);  // grace period: keep the shield up briefly
+        return true;
+    }
+
+    if (shieldOverride_) {
+        if (!threat) shieldOverride_ = false;
+        return false;  // stay lowered while the overridden threat persists
+    }
+    if (!threat || player.containerOpen()) return false;
+
+    // Bedrock shields only block from the offhand (verified live: a main-hand
+    // shield never raises), so the shield must already be in the offhand. With
+    // autoTotem on, the totem owns the offhand and the shield stays lowered.
+    if (player.offhand().name != "minecraft:shield") return false;
+    const HotbarStack held = player.hotbar(player.selectedSlot());
+    // holding use with a tool/empty main hand is safe (no placing/eating); with a
+    // block or food it would trigger that item instead of the offhand shield
+    if (!held.empty() && held.tool == Tool::None) return false;
+
+    shieldBlocking_ = true;
+    shieldOffhand_ = true;
+    shieldNoThreatTicks_ = 0;
+    releaseControl();
+    player.holdUseItem(true);
+    logger::debug("shieldAssist: raising shield against {} (offhand)", label);
+    return true;
+}
+
 // ---------------------------------------------------------- autoWaterClutch
 
 void Bot::resetClutch(bool restoreSlot) {
@@ -636,6 +754,17 @@ void Bot::resetAutoFeatures() {
         equipArmorSlot_ = equipHandSlot_ = equipPrevSlot_ = -1;
     }
     equipCooldownUntil_ = 0;
+    if (shieldBlocking_) {
+        player_.holdUseItem(false);
+        if (!shieldOffhand_ && shieldPrevSlot_ >= 0 && shieldSlot_ >= 0 && player_.valid() &&
+            player_.selectedSlot() == shieldSlot_)
+            player_.selectSlot(shieldPrevSlot_);
+        shieldBlocking_ = false;
+        shieldOffhand_ = false;
+        shieldSlot_ = shieldPrevSlot_ = -1;
+    }
+    shieldOverride_ = false;
+    shieldPrevPos_.clear();
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
 }
@@ -663,6 +792,9 @@ std::string Bot::autoDiagText() {
                        player_.valid() ? player_.armor(1).name : std::string("?"),
                        player_.valid() ? player_.armor(2).name : std::string("?"),
                        player_.valid() ? player_.armor(3).name : std::string("?"));
+    out += std::format("Shield assist: {} ({}, offhand {})\n", settings.shieldAssist ? "on" : "off",
+                       shieldBlocking_ ? std::format("blocking against {}", shieldThreat_) : std::string{"lowered"},
+                       player_.valid() ? player_.offhand().name : std::string("?"));
     out += std::format("Auto totem: {} (offhand {})\n", settings.autoTotem ? "on" : "off",
                        player_.valid() ? player_.offhand().name : std::string("?"));
     out += std::format("Auto eat: {} below {} (food {}{})\n", settings.autoEat ? "on" : "off", settings.autoEatBelow,
