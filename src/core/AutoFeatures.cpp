@@ -3,6 +3,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <initializer_list>
@@ -315,6 +316,174 @@ bool Bot::tickAutoEffects() {
     return true;
 }
 
+// ------------------------------------------------------------ autoEquip
+
+namespace {
+// Armor piece info: which worn slot it belongs to and its defense value.
+struct ArmorInfo {
+    int slot = -1;     // 0 head, 1 chest, 2 legs, 3 feet
+    int defense = 0;
+};
+
+ArmorInfo armorInfo(std::string_view name) {
+    if (name == "minecraft:turtle_helmet") return {0, 2};
+    static constexpr std::pair<std::string_view, std::array<int, 4>> materials[] = {
+        {"leather", {1, 3, 2, 1}},   {"copper", {2, 5, 4, 2}},     {"chainmail", {2, 5, 4, 1}},
+        {"golden", {2, 5, 3, 1}},    {"iron", {2, 6, 5, 2}},       {"diamond", {3, 8, 6, 3}},
+        {"netherite", {3, 8, 6, 3}},
+    };
+    constexpr std::pair<std::string_view, int> suffixes[] = {
+        {"_helmet", 0}, {"_chestplate", 1}, {"_leggings", 2}, {"_boots", 3},
+    };
+    std::string_view base = name.starts_with("minecraft:") ? name.substr(10) : name;
+    for (auto [suffix, slot] : suffixes) {
+        if (!base.ends_with(suffix)) continue;
+        const std::string_view material = base.substr(0, base.size() - suffix.size());
+        for (auto [matName, def] : materials)
+            if (matName == material) return {slot, def[slot]};
+        return {slot, 0};  // armor-shaped but unknown material (pumpkin, mob heads...)
+    }
+    return {};
+}
+
+int armorRemaining(const HotbarStack& s) { return s.maxDamage > 0 ? s.maxDamage - s.damage : 1 << 28; }
+}  // namespace
+
+bool Bot::tickAutoEquip() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto finish = [&] {
+        if (equipPrevSlot_ >= 0 && equipHandSlot_ >= 0 && player.valid() &&
+            player.selectedSlot() == equipHandSlot_)
+            player.selectSlot(equipPrevSlot_);
+        equipBusy_ = false;
+        equipPhase_ = 0;
+        equipArmorSlot_ = equipHandSlot_ = equipPrevSlot_ = -1;
+        equipClicked_ = false;
+    };
+    if (equipBusy_) {
+        if (!settings.autoEquip || !player.valid() || player.isCreative()) {
+            finish();
+            return false;
+        }
+        if (player.containerOpen()) {
+            equipStartedTick_ = ticks_;  // a screen pauses equipping, not the timeout budget
+            return true;
+        }
+        if (ticks_ - equipStartedTick_ > 160) {
+            logger::debug("autoEquip: equipping {} timed out; backing off", equipItemName_);
+            equipCooldownUntil_ = ticks_ + 200;
+            finish();
+            return false;
+        }
+        if (equipPhase_ == 0) {  // waiting for the swap out of the main inventory
+            if (player.inventoryMovePending()) return true;
+            if (player.hotbar(equipHandSlot_).name == equipItemName_) {
+                equipPhase_ = 1;
+                player.selectSlot(equipHandSlot_);
+                return true;
+            }
+            if (ticks_ - equipStartedTick_ > 100) {
+                logger::debug("autoEquip: could not bring {} to the hand; backing off", equipItemName_);
+                equipCooldownUntil_ = ticks_ + 200;
+                finish();
+            }
+            return true;
+        }
+        if (equipPhase_ == 1) {  // piece in hand: right-click equips it (the game swaps with the worn piece)
+            if (player.slotChangePending()) return true;
+            if (player.selectedSlot() == equipHandSlot_) {
+                if (player.useHeldItem()) {
+                    equipClicked_ = true;
+                    equipPhase_ = 2;
+                }
+                return true;
+            }
+            player.selectSlot(equipHandSlot_);
+            return true;
+        }
+        // phase 2: confirm the worn piece changed
+        const std::string wornNow = player.armor(equipArmorSlot_).name;
+        if (wornNow == equipItemName_ || wornNow != equipWornBefore_) {
+            logger::debug("autoEquip: wearing {} (slot {})", equipItemName_, equipArmorSlot_);
+            equipCooldownUntil_ = ticks_ + 20;
+            finish();
+            return false;
+        }
+        if (ticks_ % 10 == 0 && !player.slotChangePending() && player.selectedSlot() == equipHandSlot_)
+            player.useHeldItem();  // the click may have been swallowed; retry until the timeout
+        return true;
+    }
+    if (!settings.autoEquip || !player.valid() || player.isCreative() || player.containerOpen() ||
+        player.inventoryMovePending() || player.slotChangePending() || ticks_ < equipCooldownUntil_)
+        return false;
+
+    static constexpr const char* slotNames[] = {"helmet", "chestplate", "leggings", "boots"};
+    for (int armorSlot = 0; armorSlot < 4; ++armorSlot) {
+        const HotbarStack worn = player.armor(armorSlot);
+        if (armorSlot == 1 && worn.name == "minecraft:elytra") continue;  // elytra swaps are ElytraProcess's job
+        const ArmorInfo wornInfo = armorInfo(worn.name);
+        // best candidate in the whole inventory: defense, then mending, then remaining durability
+        int bestSlot = -1, bestDef = -1;
+        bool bestMending = false;
+        int bestRemaining = -1;
+        HotbarStack best;
+        for (int i = 0; i < 36; ++i) {
+            const HotbarStack s = player.hotbar(i);
+            const ArmorInfo info = armorInfo(s.name);
+            if (info.slot != armorSlot || info.defense <= 0) continue;
+            const int remaining = armorRemaining(s);
+            if (info.defense > bestDef || (info.defense == bestDef && s.mending && !bestMending) ||
+                (info.defense == bestDef && s.mending == bestMending && remaining > bestRemaining)) {
+                bestSlot = i;
+                bestDef = info.defense;
+                bestMending = s.mending;
+                bestRemaining = remaining;
+                best = s;
+            }
+        }
+        if (bestSlot < 0) continue;
+        const int wornRemaining = armorRemaining(worn);
+        bool better = false;
+        if (worn.empty() || bestDef > wornInfo.defense) {
+            better = true;
+        } else if (bestDef == wornInfo.defense) {
+            if (best.mending && !worn.mending && bestRemaining >= wornRemaining)
+                better = true;  // mending order: XP then repairs the worn piece
+            else if (best.mending == worn.mending && worn.maxDamage > 0 &&
+                     wornRemaining * 100 < worn.maxDamage * 15 && bestRemaining > wornRemaining * 2)
+                better = true;  // worn piece below 15%: replace it with a much fresher spare
+        }
+        if (!better) continue;
+
+        equipPrevSlot_ = player.selectedSlot();
+        equipArmorSlot_ = armorSlot;
+        equipItemName_ = best.name;
+        equipWornBefore_ = worn.name;
+        equipClicked_ = false;
+        if (bestSlot < 9) {
+            equipHandSlot_ = bestSlot;
+            equipPhase_ = 1;
+        } else {
+            equipHandSlot_ = equipPrevSlot_;
+            equipPhase_ = 0;
+            if (!player.swapSlots(bestSlot, equipHandSlot_)) {
+                equipCooldownUntil_ = ticks_ + 100;
+                logger::debug("autoEquip: swap for {} could not be submitted; backing off", best.name);
+                return false;
+            }
+        }
+        equipBusy_ = true;
+        equipStartedTick_ = ticks_;
+        releaseControl();
+        if (equipPhase_ == 1) player.selectSlot(equipHandSlot_);
+        logger::debug("autoEquip: wearing {} ({}) over {}", best.name, slotNames[armorSlot],
+                      worn.empty() ? std::string{"nothing"} : worn.name);
+        return true;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------- autoWaterClutch
 
 void Bot::resetClutch(bool restoreSlot) {
@@ -458,6 +627,15 @@ void Bot::resetAutoFeatures() {
         effectPrevSlot_ = effectSlot_ = -1;
     }
     effectCooldownUntil_ = 0;
+    if (equipBusy_) {
+        if (equipPrevSlot_ >= 0 && equipHandSlot_ >= 0 && player_.valid() &&
+            player_.selectedSlot() == equipHandSlot_)
+            player_.selectSlot(equipPrevSlot_);
+        equipBusy_ = false;
+        equipPhase_ = 0;
+        equipArmorSlot_ = equipHandSlot_ = equipPrevSlot_ = -1;
+    }
+    equipCooldownUntil_ = 0;
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
 }
@@ -480,6 +658,11 @@ std::string Bot::autoDiagText() {
                        player_.valid() ? player_.effectAmplifier("water_breathing") : -1,
                        player_.valid() ? player_.effectAmplifier("night_vision") : -1,
                        player_.valid() ? player_.effectAmplifier("poison") : -1);
+    out += std::format("Auto equip: {} (worn: {}, {}, {}, {})\n", settings.autoEquip ? "on" : "off",
+                       player_.valid() ? player_.armor(0).name : std::string("?"),
+                       player_.valid() ? player_.armor(1).name : std::string("?"),
+                       player_.valid() ? player_.armor(2).name : std::string("?"),
+                       player_.valid() ? player_.armor(3).name : std::string("?"));
     out += std::format("Auto totem: {} (offhand {})\n", settings.autoTotem ? "on" : "off",
                        player_.valid() ? player_.offhand().name : std::string("?"));
     out += std::format("Auto eat: {} below {} (food {}{})\n", settings.autoEat ? "on" : "off", settings.autoEatBelow,

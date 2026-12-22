@@ -197,6 +197,7 @@ private:
     bool tickAutoEat();          // true when eating consumed this tick
     void tickAutoTotem();
     bool tickAutoEffects();         // true when drinking consumed this tick
+    bool tickAutoEquip();           // true while an equip sequence owns the tick
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -219,6 +220,17 @@ private:
     uint64_t effectCooldownUntil_ = 0;
     std::string effectName_;      // effect being applied (readable name), empty for milk
     std::string effectItemName_;  // item being consumed (for count tracking)
+    // autoEquip state
+    bool equipBusy_ = false;
+    int equipPhase_ = 0;  // 0 = swap from main inventory, 1 = held in hand, 2 = clicked, confirming
+    int equipArmorSlot_ = -1;
+    int equipHandSlot_ = -1;
+    int equipPrevSlot_ = -1;
+    bool equipClicked_ = false;
+    std::string equipItemName_;
+    std::string equipWornBefore_;
+    uint64_t equipStartedTick_ = 0;
+    uint64_t equipCooldownUntil_ = 0;
     // autoEat state
     bool eating_ = false;
     int eatPrevSlot_ = -1;

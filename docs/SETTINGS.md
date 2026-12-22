@@ -283,6 +283,7 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `autoTotem` | boolean | `false` | Keep a totem of undying in the offhand, refilling it when missing or popped |
 | `deathRecovery` | boolean | `false` | After respawning, walk back to the death location, pick up drops and re-equip the active loadout |
 | `autoEffects` | boolean | `false` | Manage effects from the hotbar: milk away negative effects, drink fire resistance in the Nether, water breathing in water and night vision in darkness |
+| `autoEquip` | boolean | `false` | Automatically wear the best available armor, replacing worn pieces (mending preferred) |
 | `autoEat` | boolean | `true` | Eat the most filling safe hotbar food when hungry |
 | `autoEatBelow` | integer | `12` | Food level below which autoEat eats |
 | `autoWaterClutch` | boolean | `true` | Place a water bucket just before landing and pick it up |

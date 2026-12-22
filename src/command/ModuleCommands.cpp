@@ -88,6 +88,25 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         bot.saveSettings();
         chat::info(std::format("Auto effects {}", settings.autoEffects ? "on" : "off"));
     }});
+    manager.add({{"autoequip"}, "autoequip on|off|status", "Automatically wear the best available armor, replacing worn pieces (mending preferred); same as #set autoEquip", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #autoequip on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            std::string worn;
+            static constexpr const char* names[] = {"helmet", "chestplate", "leggings", "boots"};
+            for (int slot = 0; slot < 4; ++slot) {
+                const auto piece = bot.player().armor(slot);
+                worn += std::format(" {}: {}{}", names[slot], piece.empty() ? "-" : piece.name,
+                                    piece.maxDamage > 0 ? std::format(" ({}/{}{})", piece.maxDamage - piece.damage, piece.maxDamage, piece.mending ? ", mending" : "") : "");
+            }
+            chat::info(std::format("Auto equip {} (worn:{})", settings.autoEquip ? "on" : "off", worn));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #autoequip on|off|status");
+        settings.autoEquip = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Auto equip {}", settings.autoEquip ? "on" : "off"));
+    }});
     manager.add({{"autototem"}, "autototem on|off|status", "Keep a totem of undying in the offhand (refills it when missing or popped); same as #set autoTotem", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #autototem on|off|status");
         auto& settings = baritone::Settings::get();

@@ -298,12 +298,14 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
             feed(device, static_cast<char>(g_pressedButton), 0, x, y, 0, 0, 0, false);
             g_pressedButton = 0;
         } else if (int button = g_clickRequest.exchange(0)) {
-            feed(device, static_cast<char>(button), 1, x, y, 0, 0, 0, false);
+            const auto [cx, cy] = clientCenter(x, y);  // stale device coords can land on the hotbar and be swallowed
+            feed(device, static_cast<char>(button), 1, cx, cy, 0, 0, 0, false);
             g_pressedButton = button;
             g_pressedAt = GetTickCount64();
         } else if (GetTickCount64() < g_autoUseUntil && targetingBlock()) {
             // checked every frame: the first frame a block comes within reach (water bucket clutch)
-            feed(device, 2, 1, x, y, 0, 0, 0, false);
+            const auto [cx, cy] = clientCenter(x, y);
+            feed(device, 2, 1, cx, cy, 0, 0, 0, false);
             g_pressedButton = 2;
             g_pressedAt = GetTickCount64();
             logger::debug("auto use: right click on the targeted block");

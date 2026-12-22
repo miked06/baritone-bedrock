@@ -245,6 +245,7 @@ baritone::HotbarStack describe(const sdk::ItemStack* stack, bool transferDetails
             if (id == 16) out.silkTouch = lvl > 0;
             if (id == 25) out.frostWalker = lvl;
             if (id == 7) out.depthStrider = lvl;
+            if (id == 26) out.mending = lvl > 0;
         }
     }
     return out;

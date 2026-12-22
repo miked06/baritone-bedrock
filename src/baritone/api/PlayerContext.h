@@ -24,6 +24,7 @@ struct HotbarStack {
     int maxDamage = 0;     // 0 = no durability
     int efficiency = 0;    // enchantment levels
     bool silkTouch = false;
+    bool mending = false;
     int frostWalker = 0;   // boots
     int depthStrider = 0;  // boots: affects the cost of walking through water
     int maxStackSize = 64;
