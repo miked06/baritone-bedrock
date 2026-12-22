@@ -88,6 +88,18 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         bot.saveSettings();
         chat::info(std::format("Auto effects {}", settings.autoEffects ? "on" : "off"));
     }});
+    manager.add({{"emergencyescape"}, "emergencyescape on|off|status", "Hazard reflexes: hop out of lava, swim up when drowning, break out of cobwebs/powder snow, place a block under a void fall; same as #set emergencyEscape", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #emergencyescape on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Emergency escape {}", settings.emergencyEscape ? "on" : "off"));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #emergencyescape on|off|status");
+        settings.emergencyEscape = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Emergency escape {}", settings.emergencyEscape ? "on" : "off"));
+    }});
     manager.add({{"shieldassist"}, "shieldassist on|off|status", "Raise the offhand shield against nearby melee threats and incoming projectiles (the shield must be in the offhand; moving it back overrides until the threat clears); same as #set shieldAssist", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #shieldassist on|off|status");
         auto& settings = baritone::Settings::get();

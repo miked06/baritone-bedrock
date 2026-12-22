@@ -200,6 +200,7 @@ private:
     bool tickAutoEffects();         // true when drinking consumed this tick
     bool tickAutoEquip();           // true while an equip sequence owns the tick
     bool tickShieldAssist();        // true while the shield is raised
+    bool tickEmergencyEscape();     // true while a hazard reflex owns the tick
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -242,6 +243,15 @@ private:
     int shieldNoThreatTicks_ = 0;
     std::string shieldThreat_;
     std::unordered_map<uint64_t, baritone::Vec3d> shieldPrevPos_;
+    // emergencyEscape state (1 lava, 2 drowning, 3 cobweb/powder snow, 4 void fall)
+    int escapeKind_ = 0;
+    int escapePrevSlot_ = -1;
+    int escapeSlot_ = -1;
+    int submergedTicks_ = 0;
+    int escapeSurfaceTicks_ = 0;
+    uint64_t escapeStartedTick_ = 0;
+    uint64_t escapeCooldownUntil_ = 0;
+    std::string escapeHazard_;
     // autoEat state
     bool eating_ = false;
     int eatPrevSlot_ = -1;

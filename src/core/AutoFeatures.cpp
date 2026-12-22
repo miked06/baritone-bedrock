@@ -602,6 +602,169 @@ bool Bot::tickShieldAssist() {
     return true;
 }
 
+// ------------------------------------------------------- emergencyEscape
+
+bool Bot::tickEmergencyEscape() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto cleanup = [&] {
+        if (escapeKind_ == 3) player.stopBreaking();
+        releaseControl();
+        if (escapePrevSlot_ >= 0 && escapeSlot_ >= 0 && player.valid() && player.selectedSlot() == escapeSlot_)
+            player.selectSlot(escapePrevSlot_);
+        escapeKind_ = 0;
+        escapePrevSlot_ = escapeSlot_ = -1;
+        escapeHazard_.clear();
+    };
+    if (!settings.emergencyEscape || !player.valid() || player.isCreative()) {
+        submergedTicks_ = 0;
+        if (escapeKind_) cleanup();
+        return false;
+    }
+    auto snapshot = platform::WorldTracker::get().snapshot();
+    if (!snapshot) return false;
+    BlockStateInterface blocks(snapshot);
+    const BlockPos feet = baritone_->playerFeet();
+    const Vec3d eye = player.eyePosition();
+    const auto at = [&](const BlockPos& p) { return blocks.props(p.x, p.y, p.z); };
+    const BlockProps feetP = at(feet);
+    const BlockProps headP = at({feet.x, feet.y + 1, feet.z});
+    const BlockProps eyeP = at({static_cast<int>(std::floor(eye.x)), static_cast<int>(std::floor(eye.y)),
+                                static_cast<int>(std::floor(eye.z))});
+    submergedTicks_ = eyeP.fluid == Fluid::Water ? submergedTicks_ + 1 : 0;
+
+    const bool lava = feetP.fluid == Fluid::Lava || headP.fluid == Fluid::Lava;
+    const bool powder = feetP.type == BlockType::PowderSnow || headP.type == BlockType::PowderSnow;
+    const bool cobweb = feetP.type == BlockType::Cobweb || headP.type == BlockType::Cobweb;
+    bool voidFall = false;
+    if (!player.onGround() && player.velocity().y < -0.8) {
+        voidFall = true;
+        for (int dy = 1; dy <= 10 && voidFall; ++dy)
+            if (at({feet.x, feet.y - dy, feet.z}).collides) voidFall = false;
+    }
+    int hazardKind = 0;
+    std::string label;
+    if (lava) {
+        hazardKind = 1;
+        label = "lava";
+    } else if (cobweb || powder) {
+        hazardKind = 3;
+        label = cobweb ? "cobweb" : "powder snow";
+    } else if (voidFall) {
+        hazardKind = 4;
+        label = "void fall";
+    } else if (submergedTicks_ > 40) {
+        hazardKind = 2;
+        label = "drowning";
+    }
+    if (!label.empty() || !escapeKind_) escapeHazard_ = label;
+
+    const auto engage = [&](int kind) {
+        escapeKind_ = kind;
+        escapeStartedTick_ = ticks_;
+        escapePrevSlot_ = -1;
+        escapeSlot_ = -1;
+        if (kind == 3) {  // break out: hold the best tool for the job
+            escapePrevSlot_ = player.selectedSlot();
+            int bestRank = -1;
+            for (int i = 0; i < 9; ++i) {
+                const HotbarStack s = player.hotbar(i);
+                const int rank = s.tool == Tool::Shears ? 3 : s.tool == Tool::Sword ? 2 : s.tool != Tool::None ? 1 : -1;
+                if (rank > bestRank) {
+                    bestRank = rank;
+                    escapeSlot_ = i;
+                }
+            }
+            if (escapeSlot_ >= 0 && escapeSlot_ != escapePrevSlot_) player.selectSlot(escapeSlot_);
+        } else if (kind == 4) {  // void fall: hold a placeable block (not gravity-fed)
+            static constexpr const char* gravity[] = {"_sand", "gravel", "concrete_powder", "_powder_snow"};
+            escapePrevSlot_ = player.selectedSlot();
+            for (int i = 0; i < 9 && escapeSlot_ < 0; ++i) {
+                const HotbarStack s = player.hotbar(i);
+                if (!s.isBlock || s.count <= 0) continue;
+                bool gravityFed = false;
+                for (const char* g : gravity)
+                    if (s.name.ends_with(g) || s.name == g) gravityFed = true;
+                if (!gravityFed) escapeSlot_ = i;
+            }
+            if (escapeSlot_ < 0) {
+                escapeKind_ = 0;
+                return false;  // nothing to place: let the fall happen (water clutch may still save)
+            }
+            if (escapeSlot_ != escapePrevSlot_) player.selectSlot(escapeSlot_);
+        }
+        releaseControl();
+        logger::debug("emergencyEscape: {} detected, escaping", label);
+        return true;
+    };
+
+    if (escapeKind_) {
+        if (player.containerOpen()) {
+            cleanup();
+            return false;
+        }
+        if (ticks_ - escapeStartedTick_ > 200) {
+            logger::debug("emergencyEscape: {} escape timed out; backing off", escapeHazard_);
+            escapeCooldownUntil_ = ticks_ + 100;
+            cleanup();
+            return false;
+        }
+        if (escapeKind_ == 2) {
+            // drowning: bobbing at the surface flickers the eye in/out of water;
+            // only finish after the head stayed out for a sustained stretch
+            if (eyeP.fluid == Fluid::Water) {
+                escapeSurfaceTicks_ = 0;
+            } else if (++escapeSurfaceTicks_ > 20) {
+                logger::debug("emergencyEscape: escaped {}", escapeHazard_);
+                escapeSurfaceTicks_ = 0;
+                cleanup();
+                return false;
+            }
+        } else if (hazardKind == 0) {
+            logger::debug("emergencyEscape: escaped {}", escapeHazard_);
+            cleanup();
+            return false;
+        }
+        if (hazardKind != 0 && hazardKind != escapeKind_) {
+            cleanup();
+            if (!engage(hazardKind)) return false;
+        }
+    } else {
+        if (!hazardKind || player.containerOpen() || ticks_ < escapeCooldownUntil_) return false;
+        if (!engage(hazardKind)) return false;
+    }
+
+    if (escapeKind_ == 1) {  // lava: hop forward out of the pool
+        input_.clear();
+        input_.set(Key::Jump, true);
+        input_.set(Key::MoveForward, true);
+        input_.setControlling(true);
+        return true;
+    }
+    if (escapeKind_ == 2) {  // drowning: swim up (hold jump) until the head clears the surface
+        input_.clear();
+        input_.set(Key::Jump, true);
+        input_.setControlling(true);
+        return true;
+    }
+    if (escapeKind_ == 3) {  // cobweb / powder snow: break the block trapping the player
+        const bool feetTrapped = cobweb ? feetP.type == BlockType::Cobweb : feetP.type == BlockType::PowderSnow;
+        const BlockPos target = feetTrapped ? feet : BlockPos{feet.x, feet.y + 1, feet.z};
+        const Vec3d center{target.x + 0.5, target.y + 0.5, target.z + 0.5};
+        const Rotation wanted = rotation_utils::calcRotationFromVec3d(eye, center, player.rotation());
+        look_.updateTarget(Rotation{wanted.yaw, std::clamp(wanted.pitch, -90.f, 90.f)}, true, false, player.rotation());
+        if (auto hit = rayTrace(blocks, eye, player.rotation(), player.blockReachDistance());
+            hit && hit->pos == target && !player.slotChangePending())
+            player.startOrContinueBreaking(hit->pos, hit->face);
+        return true;
+    }
+    // void fall: place a block under the feet
+    const BlockPos below{feet.x, feet.y - 1, feet.z};
+    if (at(below).type == BlockType::Air && player.selectedSlot() == escapeSlot_ && !player.slotChangePending())
+        player.useItemOn(below, Direction::Up, Vec3d{});
+    return true;
+}
+
 // ---------------------------------------------------------- autoWaterClutch
 
 void Bot::resetClutch(bool restoreSlot) {
@@ -765,6 +928,16 @@ void Bot::resetAutoFeatures() {
     }
     shieldOverride_ = false;
     shieldPrevPos_.clear();
+    if (escapeKind_) {
+        if (escapeKind_ == 3) player_.stopBreaking();
+        releaseControl();
+        if (escapePrevSlot_ >= 0 && escapeSlot_ >= 0 && player_.valid() && player_.selectedSlot() == escapeSlot_)
+            player_.selectSlot(escapePrevSlot_);
+        escapeKind_ = 0;
+        escapePrevSlot_ = escapeSlot_ = -1;
+    }
+    submergedTicks_ = 0;
+    escapeCooldownUntil_ = 0;
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
 }
@@ -792,6 +965,8 @@ std::string Bot::autoDiagText() {
                        player_.valid() ? player_.armor(1).name : std::string("?"),
                        player_.valid() ? player_.armor(2).name : std::string("?"),
                        player_.valid() ? player_.armor(3).name : std::string("?"));
+    out += std::format("Emergency escape: {} (hazard {})\n", settings.emergencyEscape ? "on" : "off",
+                       escapeKind_ ? escapeHazard_ : std::string{"none"});
     out += std::format("Shield assist: {} ({}, offhand {})\n", settings.shieldAssist ? "on" : "off",
                        shieldBlocking_ ? std::format("blocking against {}", shieldThreat_) : std::string{"lowered"},
                        player_.valid() ? player_.offhand().name : std::string("?"));

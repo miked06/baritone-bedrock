@@ -520,6 +520,7 @@ void Bot::onTick(void* level) {
     if (tickAutoEffects()) return;  // drinking interrupts other processes for this tick
     if (tickAutoEquip()) return;    // equipping interrupts other processes for this tick
     if (tickShieldAssist()) return;  // shield raised: other processes wait
+    if (tickEmergencyEscape()) return;  // hazard reflex: other processes wait
     tickWaterClutch();
 
     if (jumpTicks_ > 0) {

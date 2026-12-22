@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 129> panelCommands{{
+inline constexpr std::array<PanelCommand, 130> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -37,6 +37,7 @@ inline constexpr std::array<PanelCommand, 129> panelCommands{{
     {"ecs", "ecs <Component...>", "Dev: check whether the player has these EnTT components (e.g. IsDeadFlagComponent)"},
     {"ecsdump", "ecsdump <Component> [bytes]", "Dev: log the raw contents of a player's EnTT component"},
     {"elytra", "elytra [reset | repack | supported | x z | x y z]", "Fly with elytra and fireworks to the last goal or given coordinates, then land"},
+    {"emergencyescape", "emergencyescape on|off|status", "Hazard reflexes: hop out of lava, swim up when drowning, break out of cobwebs/powder snow, place a block under a void fall; same as #set emergencyEscape"},
     {"enchant", "enchant <station> <itemSlot> <lapisSlot> <option 1-3>; status", "Enchant an item at a registered enchanting table (item and lapis slots are 0-35)"},
     {"entities", "entities", "Dev: list loaded entities"},
     {"eta", "eta", "Estimated time remaining"},
