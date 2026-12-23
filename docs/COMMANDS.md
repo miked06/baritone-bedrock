@@ -46,7 +46,7 @@ You can also type a setting name directly: `#allowBreak false` is the same as `#
 | `#axis` (`#highway`) | Go to the closest axis or diagonal (at `axisHeight`). |
 | `#follow players` | Follow every player. |
 | `#follow player <name>` | Follow one player. |
-| `#follow entities` / `#follow entity <type>` | Follow entities, or entities of one type (`#follow entity zombie`). |
+| `#follow entities` / `#follow entity <type>` | Follow entities, or entities of one type (`#follow entity zombie`). All follow modes accept trailing filters: `baby`/`adult` (age), `name:<text>` (custom name-tag name), `dist:<n>` (max distance, overrides the `followTargetMaxDistance` setting). |
 | `#rail add <name> [x y z]` / `#rail list` / `#rail remove <name>` | Register, list or remove stations in the current dimension. Use a loaded rail block. |
 | `#rail inspect <name>` / `#rail inspect x y z` | Check whether a rail can brake a cart and provide safe dismount space. |
 | `#rail route <from> <to>` | Check the connected rails and the destination platform. |
@@ -176,8 +176,8 @@ It lands early if the elytra is almost broken (`elytraMinimumDurability`) or fir
 | `#explore [x z]` | Visit chunks never loaded before, in a spiral around you or `x z`. |
 | `#explorefilter <file.json> [invert]` | Chunks to treat as already explored: a JSON list `[{"x": 0, "z": 0}, ...]` in the data folder. |
 | `#farm [radius]` | Harvest ripe crops, replant, use bone meal and pick up the drops. |
-| `#breed <species> <babies> [radius]` | Repeatedly feed a species (`cow`, `mooshroom`, `sheep`, `chicken`, `pig`, `rabbit`) until that many babies are born. Needs the animals' feed in the inventory. |
-| `#animals list\|breed species count [radius]\|harvest species count keep [radius]` | List nearby animals, breed a counted number of adults, or harvest animals while keeping at least `keep` adults. |
+| `#breed <species> <babies> [radius] [name:<text>]` | Repeatedly feed a species (`cow`, `mooshroom`, `sheep`, `chicken`, `pig`, `rabbit`) until that many babies are born (breeders are adults; `name:` restricts to animals with that custom name). Needs the animals' feed in the inventory. |
+| `#animals list\|breed species count [radius] [name:<text>]\|harvest species count keep [radius] [name:<text>]` | List nearby animals (with age/custom name), breed a counted number of adults, or harvest animals while keeping at least `keep` adults; `name:` restricts targets to that custom name. |
 | `#trees [count]` | Harvest complete trees inside the selection and replant matching saplings. |
 | `#harvest sugar_cane\|bamboo\|cactus\|pumpkin\|melon additional [radius]` | Harvest one of these crops up to an observed inventory target, preserving the base stems. |
 | `#fish` / `#fish stop` / `#fish status` | Fish from nearby water: cast, reel in on a bite (the bobber dipping under), collect the catch and repeat. The bot stays still while fishing. |

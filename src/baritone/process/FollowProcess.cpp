@@ -7,9 +7,10 @@
 
 namespace baritone {
 
-void FollowProcess::follow(Filter filter, std::string description) {
+void FollowProcess::follow(Filter filter, std::string description, int maxDistance) {
     filter_ = std::move(filter);
     description_ = std::move(description);
+    maxDistance_ = maxDistance;
     into_ = false;
 }
 
@@ -17,6 +18,7 @@ void FollowProcess::follow(Filter filter, std::string description) {
 void FollowProcess::pickup(std::function<bool(const std::string& item)> items, std::string description) {
     filter_ = [items = std::move(items)](const EntityInfo& e) { return e.isItem && items(e.itemName); };
     description_ = std::move(description);
+    maxDistance_ = 0;
     into_ = true;
 }
 
@@ -24,7 +26,7 @@ void FollowProcess::scanWorld() {
     cache_.clear();
     if (!filter_) return;
     Vec3d me = baritone_.player().position();
-    int maxDist = Settings::get().followTargetMaxDistance;
+    int maxDist = maxDistance_ > 0 ? maxDistance_ : Settings::get().followTargetMaxDistance;
     for (const EntityInfo& e : baritone_.player().entities()) {
         if (!filter_(e)) continue;
         if (maxDist != 0 && (e.position - me).lengthSq() > static_cast<double>(maxDist) * maxDist) continue;

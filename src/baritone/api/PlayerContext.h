@@ -43,6 +43,7 @@ struct EntityInfo {
     uint32_t typeId = 0;   // numeric actor type (reliable where the name string is not)
     std::string type;      // "minecraft:zombie", "minecraft:player", "minecraft:item"
     std::string name;      // player name (players only)
+    std::string customName;  // name-tag name when readable (may be empty)
     std::string itemName;  // dropped items: "minecraft:diamond"
     int itemCount = 0;
     Vec3d position;        // feet

@@ -919,6 +919,21 @@ std::vector<baritone::EntityInfo> GamePlayerContext::readEntities() const {
         e.tamed = actor->dataFlag(28); e.saddled = actor->dataFlag(8); e.dead = actor->isDead();
         if (auto health = actor->attribute("minecraft:health")) e.health = health->value;
         if (e.isPlayer) e.name = static_cast<sdk::Player*>(actor)->name();
+        // Best-effort custom (name tag) name: try the likely name components,
+        // accepting only a bounded printable string at the component start.
+        for (const char* comp : {"CustomNameComponent", "NameTagComponent", "ActorNameComponent"}) {
+            auto* c = static_cast<const uint8_t*>(actor->entityContext().raw(componentHash(comp)));
+            if (!c || !mem::isReadable(c, sizeof(std::string))) continue;
+            const auto& value = mem::member<std::string>(c, 0);
+            if (value.size() > 64 || !mem::isReadable(value.data(), value.size())) continue;
+            bool printable = true;
+            for (const unsigned char ch : value)
+                if (ch < 0x20 || ch == 0x7f) printable = false;
+            if (printable && !value.empty()) {
+                e.customName = value;
+                break;
+            }
+        }
         if (e.isItem) {
             const auto* stack = &mem::member<sdk::ItemStack>(actor, offsets::ItemActor_stack);
             if (mem::isReadable(stack, offsets::ItemStack_size) && stack->count() > 0 && stack->count() <= 64) {

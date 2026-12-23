@@ -13,17 +13,18 @@ const std::unordered_map<std::string, std::vector<std::string>> diets{
     {"minecraft:rabbit", {"minecraft:carrot", "minecraft:golden_carrot", "minecraft:dandelion"}}
 };
 }
-void AnimalProcess::start(std::string species, bool harvest, int count, int keep, int radius) {
+void AnimalProcess::start(std::string species, bool harvest, int count, int keep, int radius, std::string nameFilter) {
     if (species.find(':') == std::string::npos) species = "minecraft:" + species;
     if (!diets.contains(species)) throw std::invalid_argument("Supported animals: cow, mooshroom, sheep, chicken, pig, rabbit");
     if (count < 1 || count > 64 || keep < 2 || keep > 256 || radius < 1 || radius > 64) throw std::invalid_argument("Count 1..64, minimum kept adults 2..256, radius 1..64");
     onLostControl(); species_ = std::move(species); harvest_ = harvest; requested_ = count; keep_ = keep; radius_ = radius;
+    nameFilter_ = std::move(nameFilter);
     speciesTypeId_ = typeIdFor(species_);
     breedBabies_ = false; fedOnce_ = false; baselineDone_ = false; knownIds_.clear();
     completed_ = 0; actionTicks_ = 0; center_ = baritone_.playerFeet(); active_ = true;
 }
-void AnimalProcess::startBreeding(std::string species, int babies, int radius) {
-    start(std::move(species), false, babies, 2, radius);
+void AnimalProcess::startBreeding(std::string species, int babies, int radius, std::string nameFilter) {
+    start(std::move(species), false, babies, 2, radius, std::move(nameFilter));
     breedBabies_ = true;
 }
 std::optional<uint32_t> AnimalProcess::typeIdFor(const std::string& normalizedSpecies) {
@@ -36,7 +37,10 @@ std::optional<uint32_t> AnimalProcess::typeIdFor(const std::string& normalizedSp
     const auto found = ids.find(normalizedSpecies);
     return found == ids.end() ? std::nullopt : std::optional<uint32_t>(found->second);
 }
-std::string AnimalProcess::displayName() const { return std::format("{} {}: {}/{}", harvest_ ? "Harvesting" : "Breeding", species_, completed_, requested_); }
+std::string AnimalProcess::displayName() const {
+    return std::format("{} {}{}: {}/{}", harvest_ ? "Harvesting" : "Breeding", species_,
+                       nameFilter_.empty() ? std::string{} : std::format(" named \"{}\"", nameFilter_), completed_, requested_);
+}
 std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
     if (!active_) return std::nullopt;
     auto stop = [&](const std::string& reason, bool error) -> std::optional<PathingCommand> {
@@ -46,10 +50,15 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
     const auto matchesSpecies = [&](const EntityInfo& e) {
         return e.type == species_ || (speciesTypeId_ && e.typeId == *speciesTypeId_);
     };
+    const auto nameMatches = [&](const EntityInfo& e) {
+        if (nameFilter_.empty()) return true;
+        return e.customName.size() == nameFilter_.size() &&
+               std::ranges::equal(e.customName, nameFilter_, [](char a, char b) { return std::tolower(a) == std::tolower(b); });
+    };
     std::erase_if(entities, [&](const EntityInfo& e) {
         const BlockPos p{int(std::floor(e.position.x)), int(std::floor(e.position.y)), int(std::floor(e.position.z))};
         auto* ctx = baritone_.liveContext();
-        return !matchesSpecies(e) || p.distSq(center_) > int64_t(radius_) * radius_ ||
+        return !matchesSpecies(e) || !nameMatches(e) || p.distSq(center_) > int64_t(radius_) * radius_ ||
             (ctx && !ctx->permitsModify(p)) || (!baritone_.selections().all().empty() && !baritone_.selections().contains(p));
     });
     if (breedBabies_) {

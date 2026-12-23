@@ -14,7 +14,8 @@ public:
     using Filter = std::function<bool(const EntityInfo&)>;
     using Process::Process;
 
-    void follow(Filter filter, std::string description);
+    // maxDistance 0 = use the followTargetMaxDistance setting.
+    void follow(Filter filter, std::string description, int maxDistance = 0);
     void pickup(std::function<bool(const std::string& item)> items, std::string description);
     bool isActive() override;
     std::optional<PathingCommand> onTick(bool calcFailed, bool isSafeToCancel) override;
@@ -30,6 +31,7 @@ private:
     GoalPtr towards(const EntityInfo& e) const;
 
     Filter filter_;
+    int maxDistance_ = 0;
     bool into_ = false;  // walk straight into the target (pickup)
     std::string description_;
     std::vector<EntityInfo> cache_;

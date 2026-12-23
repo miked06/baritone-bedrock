@@ -1121,31 +1121,53 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         }
         throw CommandError("Usage: #storage add name x y z; remove name; list; inspect; withdraw|deposit name item [count]");
     }});
-    manager.add({{"animals"}, "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population", [&bot](const Args& args) {
+    manager.add({{"animals"}, "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name", [&bot](const Args& args) {
         if (!bot.player().valid()) throw CommandError("Enter a world first");
         if (args.size() == 1 && args[0] == "list") {
-            for (const auto& entity : bot.player().entities()) if (!entity.isItem && !entity.isPlayer)
-                chat::info(std::format("{} id {}: age {}, breeding {}, position {:.1f} {:.1f} {:.1f}", entity.type, entity.id,
+            for (const auto& entity : bot.player().entities()) if (!entity.isItem && !entity.isPlayer) {
+                const std::string named = entity.customName.empty() ? std::string{} : std::format(", name \"{}\"", entity.customName);
+                chat::info(std::format("{} id {}{}: age {}, breeding {}, position {:.1f} {:.1f} {:.1f}", entity.type, entity.id, named,
                     !entity.baby ? "unknown" : *entity.baby ? "baby" : "adult", !entity.inLove ? "unknown" : *entity.inLove ? "in love" : "not in love", entity.position.x, entity.position.y, entity.position.z));
+            }
             return;
         }
         if (args.size() >= 3 && (args[0] == "breed" || args[0] == "harvest")) {
             bool harvest = args[0] == "harvest";
-            if ((!harvest && args.size() != 3 && args.size() != 4) || (harvest && args.size() != 4 && args.size() != 5)) throw CommandError("Usage: #animals breed species count [radius]; #animals harvest species count keep [radius]");
-            int radius = args.size() == (harvest ? 5 : 4) ? parseInt(args.back(), "radius") : 16;
+            // optional trailing filters: name:<text> (custom name), adult (no-op here)
+            std::string nameFilter;
+            Args clean{args[0], args[1], args[2]};
+            for (std::size_t i = 3; i < args.size(); ++i) {
+                if (args[i].starts_with("name:") && args[i].size() > 5) nameFilter = args[i].substr(5);
+                else if (args[i] == "adult") { /* adults are already the only targets */ }
+                else if (args[i] == "baby") throw CommandError("baby targeting is not available for #animals (try #follow entity <type> baby)");
+                else clean.push_back(args[i]);
+            }
+            if ((!harvest && clean.size() != 3 && clean.size() != 4) || (harvest && clean.size() != 4 && clean.size() != 5)) throw CommandError("Usage: #animals breed species count [radius] [name:<text>]; #animals harvest species count keep [radius] [name:<text>]");
+            int radius = clean.size() == (harvest ? 5 : 4) ? parseInt(clean.back(), "radius") : 16;
             bot.cancelAll();
-            bot.baritone().animals().start(args[1], harvest, parseInt(args[2], "count"), harvest ? parseInt(args[3], "minimum kept adults") : 2, radius);
+            bot.baritone().animals().start(clean[1], harvest, parseInt(clean[2], "count"), harvest ? parseInt(clean[3], "minimum kept adults") : 2, radius, nameFilter);
             return;
         }
         throw CommandError("Usage: #animals list|breed|harvest");
     }});
-    manager.add({{"breed"}, "breed <species> <babies> [radius]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory", [&bot](const Args& args) {
+    manager.add({{"breed"}, "breed <species> <babies> [radius] [name:<text>]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory; name: restricts to animals with that custom name", [&bot](const Args& args) {
         if (!bot.player().valid()) throw CommandError("Enter a world first");
-        if (args.size() < 2 || args.size() > 3) throw CommandError("Usage: #breed <cow|mooshroom|sheep|chicken|pig|rabbit> <babies 1..64> [radius 1..64]");
-        const int babies = parseInt(args[1], "baby count"), radius = args.size() == 3 ? parseInt(args[2], "radius") : 16;
+        if (args.size() < 2) throw CommandError("Usage: #breed <cow|mooshroom|sheep|chicken|pig|rabbit> <babies 1..64> [radius 1..64] [name:<text>]");
+        const int babies = parseInt(args[1], "baby count");
+        int radius = 16;
+        bool radiusSet = false;
+        std::string nameFilter;
+        for (std::size_t i = 2; i < args.size(); ++i) {
+            if (args[i].starts_with("name:") && args[i].size() > 5) nameFilter = args[i].substr(5);
+            else if (args[i] == "adult") { /* adults are the only breeders */ }
+            else if (args[i] == "baby") throw CommandError("#breed targets adults (babies are the goal, not the breeders)");
+            else if (!radiusSet) { radius = parseInt(args[i], "radius"); radiusSet = true; }
+            else throw CommandError("Usage: #breed <species> <babies> [radius] [name:<text>]");
+        }
         bot.cancelAll();
-        try { bot.baritone().animals().startBreeding(args[0], babies, radius); } catch (const std::exception& error) { throw CommandError(error.what()); }
-        chat::info(std::format("Breeding {} until {} baby(ies) are born", args[0], babies));
+        try { bot.baritone().animals().startBreeding(args[0], babies, radius, nameFilter); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Breeding {} until {} baby(ies) are born{}", args[0], babies,
+                               nameFilter.empty() ? std::string{} : std::format(" (named \"{}\")", nameFilter)));
     }});
     manager.add({{"survival"}, "survival <on|off|home x y z|threshold food health>", "Eat safe food, retreat from nearby hostiles and return home for supplies", [&bot](const Args& args) {
         auto& assistant = bot.baritone().survival();

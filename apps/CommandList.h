@@ -10,7 +10,7 @@ struct PanelCommand {
 
 inline constexpr std::array<PanelCommand, 132> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
-    {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
+    {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
     {"attrs", "attrs", "Dev: log the player's default and current attributes"},
     {"autodiag", "autodiag", "Show what the manual auto tool, auto eat and the water clutch currently see"},
@@ -21,7 +21,7 @@ inline constexpr std::array<PanelCommand, 132> panelCommands{{
     {"bactor", "bactor <x y z> [vtIndex] [bytes]", "Dev: call a BlockSource virtual function on a position (block entity lookup) and dump its result"},
     {"blacklist", "blacklist", "#goto <block>: blacklist the nearest matching block"},
     {"break", "break <dx> <dy> <dz>", "Dev: break a block (relative to feet)"},
-    {"breed", "breed <species> <babies> [radius]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory"},
+    {"breed", "breed <species> <babies> [radius] [name:<text>]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory; name: restricts to animals with that custom name"},
     {"build", "build [name] [x y z]", "Build a file from the schematics folder (.mcstructure, .schem, .litematic; no arguments: list files)"},
     {"calc", "calc <x> [y] <z> | clear", "Preview a path and its required block actions without moving"},
     {"click", "click [cancel|here]", "Choose a goal or drag a selection using the crosshair and mouse buttons"},
@@ -48,7 +48,7 @@ inline constexpr std::array<PanelCommand, 132> panelCommands{{
     {"find", "find <block> [block...]", "Show known block locations (loaded chunks and cache)"},
     {"findbiome", "findbiome <snowy|desert|jungle|savanna|badlands|mushroom|deep_dark|taiga|mangrove|cherry|pale_garden|stop>", "Announce when terrain matching the biome heuristic is detected nearby (travel or #explore to search)"},
     {"fish", "fish; stop; status", "Fish from nearby water: cast, reel in on a bite, pick up the catch and repeat"},
-    {"follow", "follow <players | player <name> | entities | entity <type>>", "Follow players or entities"},
+    {"follow", "follow <players | player <name> | entities | entity <type>> [baby|adult] [name:<text>] [dist:<n>]", "Follow players or entities, optionally filtered by age, custom name and max distance"},
     {"forcecancel", "forcecancel", "Cancel everything, including the current movement"},
     {"gather", "gather [full|remaining] [chest...]; list; status; stop; exclude <item>; include <item>; craft <table> [furnace]", "Mine (and optionally craft) every material of the loaded schematic, depositing at registered chests"},
     {"gc", "gc", "Free memory (cached regions far from the player)"},
