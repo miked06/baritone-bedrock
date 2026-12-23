@@ -72,6 +72,26 @@ public:
     // #riptide: launches the player with a riptide trident toward a target block.
     bool startRiptideThrow(const baritone::BlockPos& target, std::string& error);
     bool riptideBusy() const { return riptideBusy_; }
+    // #rule: trigger -> action bindings between the automations (per-session).
+    struct Rule {
+        int triggerKind = 0;  // 1 health<, 2 hunger<, 3 invfull, 4 hostile within, 5 item, 6 noitem
+        int triggerValue = 0;
+        std::string triggerItem;
+        std::string triggerText;
+        std::string action;        // eat | flee | stop | goto | deposit
+        std::string actionItem;    // deposit: item to deposit
+        std::string actionLocation;  // deposit: registered storage location
+        int actionCount = 0;       // deposit: amount
+        baritone::BlockPos actionPos{};  // goto target
+        bool wasTriggered = false;
+        uint64_t lastFireTick = 0;
+    };
+    void addRule(Rule rule);
+    bool removeRule(std::size_t index);
+    void clearRules();
+    const std::vector<Rule>& rules() const { return rules_; }
+    bool rulesEnabled() const { return rulesEnabled_; }
+    void setRulesEnabled(bool enabled) { rulesEnabled_ = enabled; }
     baritone::WaypointStore& waypoints() { return waypoints_; }
     baritone::SchematicWorkspace& schematics() { return schematics_; }
     baritone::SchematicCatalog& placements() { return placements_; }
@@ -202,6 +222,8 @@ private:
     void tickMiningPlan();
     // Manual-play automation (autoEat, autoWaterClutch, lookingAtHud, render scans).
     bool tickAutoEat();          // true when eating consumed this tick
+    bool beginAutoEat(bool forced);  // start an eat cycle now (forced ignores the autoEat setting)
+    void tickRules();            // #rule trigger evaluation (edge-fired actions)
     void tickAutoTotem();
     bool tickAutoEffects();         // true when drinking consumed this tick
     bool tickAutoEquip();           // true while an equip sequence owns the tick
@@ -278,8 +300,12 @@ private:
     uint64_t riptideStartedTick_ = 0;
     uint64_t riptideChargeTick_ = 0;
     baritone::Vec3d riptideThrowPos_{};
+    // #rule state
+    std::vector<Rule> rules_;
+    bool rulesEnabled_ = true;
     // autoEat state
     bool eating_ = false;
+    bool eatForced_ = false;
     int eatPrevSlot_ = -1;
     int eatSlot_ = -1;
     uint64_t eatStartedTick_ = 0;

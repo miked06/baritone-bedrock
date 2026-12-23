@@ -130,6 +130,24 @@ bool gameWindowForeground() {
 
 // ---------------------------------------------------------------- autoEat
 
+bool Bot::beginAutoEat(bool forced) {
+    auto& player = player_;
+    if (eating_ || !player.valid() || player.isCreative() || player.containerOpen() ||
+        player.inventoryMovePending() || player.slotChangePending())
+        return false;
+    const auto [slot, nutrition] = bestFoodSlot(player);
+    if (slot < 0 || nutrition <= 0) return false;
+    eatPrevSlot_ = player.selectedSlot();
+    eatSlot_ = slot;
+    eating_ = true;
+    eatForced_ = forced;
+    eatStartedTick_ = ticks_;
+    releaseControl();  // interrupt whatever the bot was doing while eating
+    player.selectSlot(slot);
+    logger::debug("autoEat: eating {} from slot {} (hunger {})", player.hotbar(slot).name, slot, player.foodLevel());
+    return true;
+}
+
 bool Bot::tickAutoEat() {
     const auto& settings = Settings::get();
     auto& player = player_;
@@ -138,10 +156,11 @@ bool Bot::tickAutoEat() {
         return false;
     }
     if (eating_) {
-        if (!settings.autoEat || player.isCreative()) {
+        if ((!settings.autoEat && !eatForced_) || player.isCreative()) {
             player.holdUseItem(false);
             if (eatPrevSlot_ >= 0 && player.selectedSlot() == eatSlot_) player.selectSlot(eatPrevSlot_);
             eating_ = false;
+            eatForced_ = false;
             eatPrevSlot_ = eatSlot_ = -1;
             return false;
         }
@@ -165,6 +184,7 @@ bool Bot::tickAutoEat() {
             player.holdUseItem(false);
             if (eatPrevSlot_ >= 0) player.selectSlot(eatPrevSlot_);
             eating_ = false;
+            eatForced_ = false;
             eatPrevSlot_ = eatSlot_ = -1;
             return false;
         }
@@ -175,17 +195,7 @@ bool Bot::tickAutoEat() {
         player.slotChangePending())
         return false;
     if (player.foodLevel() >= settings.autoEatBelow) return false;
-    const auto [slot, nutrition] = bestFoodSlot(player);
-    if (slot < 0 || nutrition <= 0) return false;
-    eatPrevSlot_ = player.selectedSlot();
-    eatSlot_ = slot;
-    eating_ = true;
-    eatStartedTick_ = ticks_;
-    releaseControl();  // interrupt whatever the bot was doing while eating
-    player.selectSlot(slot);
-    logger::debug("autoEat: hunger {} below {}, eating {} from slot {}", player.foodLevel(), settings.autoEatBelow,
-                  player.hotbar(slot).name, slot);
-    return true;
+    return beginAutoEat(false);
 }
 
 // ---------------------------------------------------------------- autoTotem
@@ -765,6 +775,90 @@ bool Bot::tickEmergencyEscape() {
     return true;
 }
 
+// ------------------------------------------------------------------ rules
+
+void Bot::addRule(Rule rule) { rules_.push_back(std::move(rule)); }
+
+bool Bot::removeRule(std::size_t index) {
+    if (index >= rules_.size()) return false;
+    rules_.erase(rules_.begin() + static_cast<std::ptrdiff_t>(index));
+    return true;
+}
+
+void Bot::clearRules() { rules_.clear(); }
+
+void Bot::tickRules() {
+    if (!rulesEnabled_ || rules_.empty() || !player_.valid()) return;
+    auto& player = player_;
+    static const std::unordered_set<std::string> hostiles = {
+        "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager",
+        "minecraft:skeleton", "minecraft:stray", "minecraft:wither_skeleton", "minecraft:spider",
+        "minecraft:cave_spider", "minecraft:creeper", "minecraft:enderman", "minecraft:blaze",
+        "minecraft:ghast", "minecraft:phantom", "minecraft:pillager", "minecraft:vindicator",
+        "minecraft:ravager", "minecraft:evoker", "minecraft:vex", "minecraft:warden",
+        "minecraft:silverfish", "minecraft:endermite", "minecraft:zombified_piglin",
+        "minecraft:magma_cube", "minecraft:hoglin", "minecraft:piglin", "minecraft:breeze",
+    };
+    const Vec3d me = player.position();
+    std::optional<Vec3d> nearestHostile;
+    double nearestHostileDist2 = 1e100;
+    for (const auto& e : player.entities()) {
+        if (e.dead || e.isPlayer || e.isItem || !hostiles.contains(e.type)) continue;
+        const double d2 = (e.position - me).lengthSq();
+        if (d2 < nearestHostileDist2) {
+            nearestHostileDist2 = d2;
+            nearestHostile = e.position;
+        }
+    }
+    int emptySlots = 0;
+    for (int i = 0; i < 36; ++i)
+        if (player.hotbar(i).empty()) ++emptySlots;
+
+    for (auto& rule : rules_) {
+        bool trig = false;
+        switch (rule.triggerKind) {
+            case 1: trig = player.health() < static_cast<float>(rule.triggerValue); break;
+            case 2: trig = player.foodLevel() < rule.triggerValue; break;
+            case 3: trig = emptySlots == 0; break;
+            case 4: trig = nearestHostile.has_value() &&
+                           nearestHostileDist2 <= static_cast<double>(rule.triggerValue) * rule.triggerValue;
+                break;
+            case 5: trig = player.countItem(rule.triggerItem) > 0; break;
+            case 6: trig = player.countItem(rule.triggerItem) == 0; break;
+        }
+        if (trig && !rule.wasTriggered && ticks_ >= rule.lastFireTick + 200) {
+            rule.lastFireTick = ticks_;
+            chat::info(std::format("Rule fired: {} -> {}", rule.triggerText, rule.action));
+            if (rule.action == "eat") {
+                if (!beginAutoEat(true)) logger::debug("rule eat: no food available");
+            } else if (rule.action == "stop") {
+                cancelAll();
+            } else if (rule.action == "goto") {
+                cancelAll();
+                baritone_->customGoal().setGoalAndPath(std::make_shared<baritone::GoalBlock>(rule.actionPos));
+            } else if (rule.action == "flee" && nearestHostile) {
+                double dx = me.x - nearestHostile->x, dz = me.z - nearestHostile->z;
+                const double len = std::sqrt(dx * dx + dz * dz);
+                if (len < 0.01) {
+                    dx = 1.0;
+                    dz = 0.0;
+                } else {
+                    dx /= len;
+                    dz /= len;
+                }
+                const BlockPos target{static_cast<int>(std::floor(me.x + dx * 12.0)),
+                                      static_cast<int>(std::floor(me.y)), static_cast<int>(std::floor(me.z + dz * 12.0))};
+                cancelAll();
+                baritone_->customGoal().setGoalAndPath(std::make_shared<baritone::GoalBlock>(target));
+            } else if (rule.action == "deposit") {
+                cancelAll();
+                baritone_->storage().start(rule.actionLocation, rule.actionItem, rule.actionCount, false);
+            }
+        }
+        rule.wasTriggered = trig;
+    }
+}
+
 // ------------------------------------------------------------ pearlThrow
 
 namespace {
@@ -1266,8 +1360,10 @@ void Bot::resetAutoFeatures() {
         if (eatPrevSlot_ >= 0 && player_.valid() && player_.selectedSlot() == eatSlot_)
             player_.selectSlot(eatPrevSlot_);
         eating_ = false;
+        eatForced_ = false;
         eatPrevSlot_ = eatSlot_ = -1;
     }
+    for (auto& rule : rules_) rule.wasTriggered = false;
     totemCooldownUntil_ = 0;
     if (effectBusy_) {
         player_.holdUseItem(false);
@@ -1348,6 +1444,7 @@ std::string Bot::autoDiagText() {
                        player_.valid() ? player_.armor(1).name : std::string("?"),
                        player_.valid() ? player_.armor(2).name : std::string("?"),
                        player_.valid() ? player_.armor(3).name : std::string("?"));
+    out += std::format("Rules: {} ({} rule(s))\n", rulesEnabled_ ? "on" : "off", rules_.size());
     out += std::format("Emergency escape: {} (hazard {})\n", settings.emergencyEscape ? "on" : "off",
                        escapeKind_ ? escapeHazard_ : std::string{"none"});
     out += std::format("Shield assist: {} ({}, offhand {})\n", settings.shieldAssist ? "on" : "off",

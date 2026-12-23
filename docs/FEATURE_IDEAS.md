@@ -35,7 +35,7 @@ native function relocated in the current game dump first (see
 
 | Feature | Why / notes | Effort |
 |---|---|---|
-| Rules / triggers engine (`#rule`) | Link the modules: low health → eat/flee, full inventory → deposit, death → recover, night → sleep. Nothing currently binds the automations together. | M |
+| ~~Rules / triggers engine (`#rule`)~~ **Done (2026-12-23)** | `#rule add <trigger> <action...>`: edge-triggered bindings evaluated every tick (10 s cooldown) — triggers `health<N`, `hunger<N`, `invfull`, `hostile[:dist]`, `item:`/`noitem:`; actions `eat` (forced eat cycle), `flee`, `stop`, `goto`, `deposit`. Verified live in a flat world (`invfull -> goto` walked the player to the target). Rules are per-session; the hunger trigger could not be exercised in Peaceful (hunger locked), and sleep was removed per user request so no night trigger exists. | M |
 | Craft from the storage network | `#craft`/`#produce` fetch ingredients from registered chests on their own, including the trips (partially there via `#gather`/`#produce` supply; generalize it). | M |
 | Complete stations | `#brew` (brewing stand), `#smith` (smithing table: netherite upgrades + armor trims), `#stonecut`, `#loom`, `#cartography` — same registered-station + confirmed-action pattern as `#smelt`/`#repair`. | M |
 | Farm loop | Plant → wait → harvest → deposit at chests → return, looping. Combines `#farm`, `#harvest` and `#storage`. | M |

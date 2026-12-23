@@ -108,6 +108,101 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         if (!bot.startPearlThrow({coords[0], coords[1], coords[2]}, error)) throw CommandError(error);
         chat::info(std::format("Throwing a pearl at {},{},{}", coords[0], coords[1], coords[2]));
     }});
+    manager.add({{"rule"}, "rule <add <trigger> <action...>|list|remove <index>|clear|on|off|status>", "Bind automations together (this session only): triggers health<N, hunger<N, invfull, hostile[:dist], item:<name>, noitem:<name>; actions eat, flee, stop, goto x y z, deposit <location> <item> <count>", [&bot](const Args& args) {
+        auto usage = [] { throw CommandError("Usage: #rule add <trigger> <action...> | list | remove <index> | clear | on | off | status"); };
+        if (args.empty() || args[0] == "status") {
+            chat::info(std::format("Rules {} ({} rule(s))", bot.rulesEnabled() ? "on" : "off", bot.rules().size()));
+            return;
+        }
+        if (args[0] == "on" || args[0] == "off") {
+            if (args.size() != 1) usage();
+            bot.setRulesEnabled(args[0] == "on");
+            chat::info(std::format("Rules {}", bot.rulesEnabled() ? "on" : "off"));
+            return;
+        }
+        if (args[0] == "clear") {
+            if (args.size() != 1) usage();
+            bot.clearRules();
+            chat::info("Rules cleared");
+            return;
+        }
+        if (args[0] == "list") {
+            if (args.size() != 1) usage();
+            if (bot.rules().empty()) chat::info("No rules");
+            for (std::size_t i = 0; i < bot.rules().size(); ++i) {
+                const auto& r = bot.rules()[i];
+                std::string extra;
+                if (r.action == "goto") extra = std::format(" {},{},{}", r.actionPos.x, r.actionPos.y, r.actionPos.z);
+                if (r.action == "deposit") extra = std::format(" {} {} {}", r.actionLocation, r.actionItem, r.actionCount);
+                chat::info(std::format("{}. {} -> {}{}", i, r.triggerText, r.action, extra));
+            }
+            return;
+        }
+        if (args[0] == "remove") {
+            if (args.size() != 2) usage();
+            if (!bot.removeRule(static_cast<std::size_t>(parseInt(args[1], "rule index"))))
+                throw CommandError("No rule at that index (see #rule list)");
+            chat::info("Rule removed");
+            return;
+        }
+        if (args[0] != "add" || args.size() < 3) usage();
+        Bot::Rule rule;
+        rule.triggerText = args[1];
+        const std::string& trig = args[1];
+        const auto normalizeItem = [](std::string item) {
+            if (item.find(':') == std::string::npos) item = "minecraft:" + item;
+            return item;
+        };
+        if (trig.starts_with("health<")) {
+            rule.triggerKind = 1;
+            rule.triggerValue = parseInt(trig.substr(7), "health threshold");
+            if (rule.triggerValue < 1 || rule.triggerValue > 20) throw CommandError("health threshold must be 1..20");
+        } else if (trig.starts_with("hunger<")) {
+            rule.triggerKind = 2;
+            rule.triggerValue = parseInt(trig.substr(7), "hunger threshold");
+            if (rule.triggerValue < 1 || rule.triggerValue > 20) throw CommandError("hunger threshold must be 1..20");
+        } else if (trig == "invfull") {
+            rule.triggerKind = 3;
+        } else if (trig == "hostile") {
+            rule.triggerKind = 4;
+            rule.triggerValue = 8;
+        } else if (trig.starts_with("hostile:")) {
+            rule.triggerKind = 4;
+            rule.triggerValue = parseInt(trig.substr(8), "hostile distance");
+            if (rule.triggerValue < 1 || rule.triggerValue > 64) throw CommandError("hostile distance must be 1..64");
+        } else if (trig.starts_with("noitem:")) {
+            rule.triggerKind = 6;
+            rule.triggerItem = normalizeItem(trig.substr(7));
+        } else if (trig.starts_with("item:")) {
+            rule.triggerKind = 5;
+            rule.triggerItem = normalizeItem(trig.substr(5));
+        } else {
+            throw CommandError("Unknown trigger: use health<N, hunger<N, invfull, hostile[:dist], item:<name> or noitem:<name>");
+        }
+        rule.action = args[2];
+        const Args rest(args.begin() + 3, args.end());
+        if (rule.action == "eat" || rule.action == "flee" || rule.action == "stop") {
+            if (!rest.empty()) throw CommandError(std::format("Action {} takes no arguments", rule.action));
+        } else if (rule.action == "goto") {
+            if (rest.size() != 3) throw CommandError("Usage: goto <x> <y> <z>");
+            const auto p = bot.player().position();
+            rule.actionPos = {parseCoord(rest[0], static_cast<int>(std::floor(p.x)), "x"),
+                              parseCoord(rest[1], static_cast<int>(std::floor(p.y)), "y"),
+                              parseCoord(rest[2], static_cast<int>(std::floor(p.z)), "z")};
+        } else if (rule.action == "deposit") {
+            if (rest.size() != 3) throw CommandError("Usage: deposit <location> <item> <count>");
+            if (!bot.baritone().storage().locations().contains(rest[0]))
+                throw CommandError(std::format("Unknown storage location: {}", rest[0]));
+            rule.actionLocation = rest[0];
+            rule.actionItem = normalizeItem(rest[1]);
+            rule.actionCount = parseInt(rest[2], "deposit count");
+            if (rule.actionCount < 1 || rule.actionCount > 2304) throw CommandError("deposit count must be 1..2304");
+        } else {
+            throw CommandError("Unknown action: use eat, flee, stop, goto <x> <y> <z> or deposit <location> <item> <count>");
+        }
+        bot.addRule(std::move(rule));
+        chat::info(std::format("Rule added: {} -> {}", trig, args[2]));
+    }});
     manager.add({{"riptide"}, "riptide <x> <y> <z>|status", "Launch yourself toward a target block with a riptide trident (must be in water holding a riptide trident; ~ offsets allowed); refuses lava/fire landings", [&bot](const Args& args) {
         if (args.size() == 1 && args[0] == "status") {
             chat::info(std::format("Riptide {}", bot.riptideBusy() ? "in progress" : "idle"));

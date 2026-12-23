@@ -521,6 +521,7 @@ void Bot::onTick(void* level) {
     if (tickAutoEquip()) return;    // equipping interrupts other processes for this tick
     if (tickShieldAssist()) return;  // shield raised: other processes wait
     if (tickEmergencyEscape()) return;  // hazard reflex: other processes wait
+    tickRules();                        // #rule actions (eat/flee/goto/deposit/stop) fire on edges
     if (tickPearlThrow()) return;       // #pearl sequence: other processes wait
     if (tickRiptideThrow()) return;     // #riptide sequence: other processes wait
     tickWaterClutch();
