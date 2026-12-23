@@ -407,17 +407,41 @@ std::vector<std::pair<int, int>> ItemStack::enchants() const {
     if (empty()) return out;
     const void* userData = mem::member<const void*>(this, offsets::ItemStack_userData);
     const void* list = compoundGet(userData, "ench");
-    if (!list || TagView{list}.id() != 9) return out;  // ListTag
-    // ListTag: std::vector<std::unique_ptr<Tag>> at +8
-    auto begin = mem::member<const void* const*>(list, 0x8);
-    auto end = mem::member<const void* const*>(list, 0x10);
-    if (!begin || end < begin || end - begin > 64) return out;
-    for (auto it = begin; it != end; ++it) {
-        const void* entry = *it;
-        if (!entry || TagView{entry}.id() != 10) continue;  // CompoundTag
-        int id = shortOrByte(compoundGet(entry, "id"));
-        int lvl = shortOrByte(compoundGet(entry, "lvl"));
-        out.emplace_back(id, lvl);
+    if (list && TagView{list}.id() == 9) {  // ListTag
+        // ListTag: std::vector<std::unique_ptr<Tag>> at +8
+        auto begin = mem::member<const void* const*>(list, 0x8);
+        auto end = mem::member<const void* const*>(list, 0x10);
+        if (begin && end >= begin && end - begin <= 64) {
+            for (auto it = begin; it != end; ++it) {
+                const void* entry = *it;
+                if (!entry || TagView{entry}.id() != 10) continue;  // CompoundTag
+                int id = shortOrByte(compoundGet(entry, "id"));
+                int lvl = shortOrByte(compoundGet(entry, "lvl"));
+                if (id > 0) out.emplace_back(id, lvl);  // id 0 = a name-keyed entry this reader cannot map; fall through to components below
+            }
+        }
+    }
+    if (!out.empty()) return out;
+    // 1.26 component items (e.g. /enchant) carry enchantments under
+    // components -> minecraft:enchantments -> levels {name: level} instead of
+    // the legacy "ench" list. Map the names this project reads to numeric ids.
+    const auto* data = itemData();
+    if (!data) return out;
+    const auto* components = data->compound("components");
+    const auto* enchComp = components ? components->compound("minecraft:enchantments") : nullptr;
+    const auto* levels = enchComp ? enchComp->compound("levels") : nullptr;
+    if (!levels) return out;
+    static constexpr std::pair<std::string_view, int> nameToId[] = {
+        {"depth_strider", 7}, {"efficiency", 15}, {"silk_touch", 16}, {"frost_walker", 25},
+        {"mending", 26}, {"riptide", 30},
+    };
+    for (const auto& [name, variant] : levels->tags) {
+        if (variant.type() != nbt::TagType::Int && variant.type() != nbt::TagType::Short &&
+            variant.type() != nbt::TagType::Byte)
+            continue;
+        std::string_view base = name.starts_with("minecraft:") ? std::string_view(name).substr(10) : name;
+        for (auto [enchName, id] : nameToId)
+            if (enchName == base) out.emplace_back(id, static_cast<int>(levels->integer(name).value_or(0)));
     }
     return out;
 }

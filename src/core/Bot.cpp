@@ -522,6 +522,7 @@ void Bot::onTick(void* level) {
     if (tickShieldAssist()) return;  // shield raised: other processes wait
     if (tickEmergencyEscape()) return;  // hazard reflex: other processes wait
     if (tickPearlThrow()) return;       // #pearl sequence: other processes wait
+    if (tickRiptideThrow()) return;     // #riptide sequence: other processes wait
     tickWaterClutch();
 
     if (jumpTicks_ > 0) {

@@ -69,6 +69,9 @@ public:
     // #pearl: starts a throw at a target block; on refusal returns false and sets error.
     bool startPearlThrow(const baritone::BlockPos& target, std::string& error);
     bool pearlBusy() const { return pearlBusy_; }
+    // #riptide: launches the player with a riptide trident toward a target block.
+    bool startRiptideThrow(const baritone::BlockPos& target, std::string& error);
+    bool riptideBusy() const { return riptideBusy_; }
     baritone::WaypointStore& waypoints() { return waypoints_; }
     baritone::SchematicWorkspace& schematics() { return schematics_; }
     baritone::SchematicCatalog& placements() { return placements_; }
@@ -205,6 +208,7 @@ private:
     bool tickShieldAssist();        // true while the shield is raised
     bool tickEmergencyEscape();     // true while a hazard reflex owns the tick
     bool tickPearlThrow();          // true while a #pearl throw sequence owns the tick
+    bool tickRiptideThrow();        // true while a #riptide sequence owns the tick
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -265,6 +269,15 @@ private:
     uint64_t pearlStartedTick_ = 0;
     baritone::Vec3d pearlThrowPos_{};
     baritone::Rotation pearlWanted_{};
+    // #riptide state (0 prepare, 1 aiming, 2 launched, waiting for the landing)
+    bool riptideBusy_ = false;
+    int riptidePhase_ = 0;
+    baritone::BlockPos riptideTarget_{};
+    int riptidePrevSlot_ = -1;
+    int riptideSlot_ = -1;
+    uint64_t riptideStartedTick_ = 0;
+    uint64_t riptideChargeTick_ = 0;
+    baritone::Vec3d riptideThrowPos_{};
     // autoEat state
     bool eating_ = false;
     int eatPrevSlot_ = -1;

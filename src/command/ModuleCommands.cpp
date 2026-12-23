@@ -108,6 +108,26 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         if (!bot.startPearlThrow({coords[0], coords[1], coords[2]}, error)) throw CommandError(error);
         chat::info(std::format("Throwing a pearl at {},{},{}", coords[0], coords[1], coords[2]));
     }});
+    manager.add({{"riptide"}, "riptide <x> <y> <z>|status", "Launch yourself toward a target block with a riptide trident (must be in water holding a riptide trident; ~ offsets allowed); refuses lava/fire landings", [&bot](const Args& args) {
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(std::format("Riptide {}", bot.riptideBusy() ? "in progress" : "idle"));
+            return;
+        }
+        if (args.size() != 3) throw CommandError("Usage: #riptide <x> <y> <z> (use ~ for relative) or #riptide status");
+        const auto pos = bot.player().position();
+        const int cur[3] = {static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y)),
+                            static_cast<int>(std::floor(pos.z))};
+        int coords[3];
+        for (int i = 0; i < 3; ++i) {
+            const std::string& token = args[i];
+            coords[i] = !token.empty() && token[0] == '~'
+                            ? cur[i] + (token.size() > 1 ? parseInt(token.substr(1), "coordinate") : 0)
+                            : parseInt(token, "coordinate");
+        }
+        std::string error;
+        if (!bot.startRiptideThrow({coords[0], coords[1], coords[2]}, error)) throw CommandError(error);
+        chat::info(std::format("Riptiding toward {},{},{}", coords[0], coords[1], coords[2]));
+    }});
     manager.add({{"emergencyescape"}, "emergencyescape on|off|status", "Hazard reflexes: hop out of lava, swim up when drowning, break out of cobwebs/powder snow, place a block under a void fall; same as #set emergencyEscape", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #emergencyescape on|off|status");
         auto& settings = baritone::Settings::get();

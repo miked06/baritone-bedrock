@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 131> panelCommands{{
+inline constexpr std::array<PanelCommand, 132> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -104,6 +104,7 @@ inline constexpr std::array<PanelCommand, 131> panelCommands{{
     {"reset", "reset [all|name]", "Reset all settings or a single setting to defaults"},
     {"restock", "restock <item item target [source] | auto on [source] | auto off | status>", "Refill absolute inventory targets and resume a builder after a confirmed supply trip"},
     {"resume", "resume", "Resume the activity interrupted by #pause"},
+    {"riptide", "riptide <x> <y> <z>|status", "Launch yourself toward a target block with a riptide trident (must be in water holding a riptide trident; ~ offsets allowed); refuses lava/fire landings"},
     {"road", "road x1 y1 z1 x2 y2 z2 width stone|cobblestone|dirt [lightInterval]", "Preview a bounded road or bridge before foundation planning and construction"},
     {"saveall", "saveall", "Save the long-distance cache to disk"},
     {"schematic", "schematic <list|load <file> [x y z]|info|move <x y z|here>|rotate <degrees>|mirror <none|x|z>|layer <all|y|yMin yMax>|preview <on|off>|materials [page]|verify|survey [full]|issues [missing|wrong|extra|unknown] [page]|build|clear>", "Load and preview a schematic, adjust its placement, then build it"},

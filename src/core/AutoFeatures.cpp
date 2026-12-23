@@ -927,6 +927,213 @@ bool Bot::tickPearlThrow() {
     return true;
 }
 
+// ----------------------------------------------------------- riptideThrow
+
+namespace {
+// Riptide launch physics (player projectile motion): air gravity/drag, plus
+// damped gravity/drag while the simulated player is at/below the surface.
+constexpr double kRiptideSpeed = 2.4;
+
+Rotation riptideAim(const Vec3d& eye, const Vec3d& aim, float yaw, double surfaceY) {
+    const float directPitch = rotation_utils::calcRotationFromVec3d(eye, aim).pitch;
+    float bestPitch = directPitch, bestScore = 1e18;
+    for (float pitch = -85.f; pitch <= 85.f; pitch += 0.5f) {
+        const Vec3d dir = rotation_utils::calcLookDirection(Rotation{yaw, pitch});
+        Vec3d pos = eye;
+        Vec3d vel{dir.x * kRiptideSpeed, dir.y * kRiptideSpeed, dir.z * kRiptideSpeed};
+        double err = 1e12;
+        for (int t = 0; t < 400; ++t) {
+            const bool wet = pos.y <= surfaceY;
+            vel.y -= wet ? 0.02 : 0.08;
+            const double drag = wet ? 0.80 : 0.98;
+            vel.x *= drag;
+            vel.y *= drag;
+            vel.z *= drag;
+            pos.x += vel.x;
+            pos.y += vel.y;
+            pos.z += vel.z;
+            if (t > 5 && pos.y <= aim.y && vel.y < 0.0) {
+                const double dx = pos.x - aim.x, dz = pos.z - aim.z;
+                err = dx * dx + dz * dz;
+                break;
+            }
+            if (pos.y < aim.y - 20.0) break;
+        }
+        const double score = err + 0.001 * std::abs(pitch - directPitch);
+        if (score < bestScore) {
+            bestScore = score;
+            bestPitch = pitch;
+        }
+    }
+    return {yaw, bestPitch};
+}
+
+bool hasRiptide(const HotbarStack& s) {
+    if (s.name != "minecraft:trident") return false;
+    return std::ranges::any_of(s.enchantments, [](const auto& e) { return e.first == 30; });
+}
+}  // namespace
+
+bool Bot::startRiptideThrow(const BlockPos& target, std::string& error) {
+    if (riptideBusy_ || pearlBusy_) {
+        error = "a throw is already in progress";
+        return false;
+    }
+    if (!player_.valid()) {
+        error = "no player in a world";
+        return false;
+    }
+    // Enchantment storage varies (legacy ench tag vs 1.26 components, which
+    // this reader cannot see), so any trident is accepted here; the game only
+    // launches when Riptide is actually on it, and the throw aborts early
+    // when no boost happens.
+    bool found = false;
+    for (int i = 0; i < 36 && !found; ++i) found = player_.hotbar(i).name == "minecraft:trident";
+    if (!found) {
+        error = "no trident in your inventory (it needs the Riptide enchantment)";
+        return false;
+    }
+    if (!player_.isInWater()) {
+        error = "riptide requires being in water";
+        return false;
+    }
+    if (auto snapshot = platform::WorldTracker::get().snapshot()) {
+        BlockStateInterface blocks(snapshot);
+        const BlockProps atTarget = blocks.props(target.x, target.y, target.z);
+        const BlockProps belowTarget = blocks.props(target.x, target.y - 1, target.z);
+        if (atTarget.fluid == Fluid::Lava || belowTarget.fluid == Fluid::Lava || atTarget.type == BlockType::Fire) {
+            error = "refusing to riptide onto lava or fire";
+            return false;
+        }
+    }
+    riptideTarget_ = target;
+    riptideBusy_ = true;
+    riptidePhase_ = 0;
+    riptideStartedTick_ = ticks_;
+    riptidePrevSlot_ = riptideSlot_ = -1;
+    return true;
+}
+
+bool Bot::tickRiptideThrow() {
+    if (!riptideBusy_) return false;
+    auto& player = player_;
+    const auto finish = [&] {
+        player.holdUseItem(false);
+        if (riptidePrevSlot_ >= 0 && riptideSlot_ >= 0 && player.valid() && player.selectedSlot() == riptideSlot_)
+            player.selectSlot(riptidePrevSlot_);
+        riptideBusy_ = false;
+        riptidePhase_ = 0;
+        riptideChargeTick_ = 0;
+        riptidePrevSlot_ = riptideSlot_ = -1;
+    };
+    if (!player.valid()) {
+        finish();
+        return false;
+    }
+    if (ticks_ - riptideStartedTick_ > 300) {
+        const Vec3d pos = player.position();
+        const double dx = pos.x - riptideThrowPos_.x, dz = pos.z - riptideThrowPos_.z;
+        chat::error(std::format("Riptide to {} timed out (moved {:.1} blocks)", riptideTarget_,
+                                std::sqrt(dx * dx + dz * dz)));
+        finish();
+        return false;
+    }
+    if (riptidePhase_ == 0) {  // prepare: bring a trident into the hand (prefer a detected Riptide one)
+        if (player.inventoryMovePending()) return true;
+        const int selected = player.selectedSlot();
+        const auto isTrident = [](const HotbarStack& s) { return s.name == "minecraft:trident"; };
+        if (isTrident(player.hotbar(selected))) {
+            riptidePrevSlot_ = selected;
+            riptideSlot_ = selected;
+            riptidePhase_ = 1;
+            return true;
+        }
+        if (riptidePrevSlot_ < 0) riptidePrevSlot_ = selected;
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < 9; ++i) {
+                const HotbarStack s = player.hotbar(i);
+                if (!isTrident(s) || (pass == 0 && !hasRiptide(s))) continue;
+                riptideSlot_ = i;
+                player.selectSlot(i);
+                riptidePhase_ = 1;
+                return true;
+            }
+        for (int i = 9; i < 36; ++i) {
+            if (!isTrident(player.hotbar(i))) continue;
+            riptideSlot_ = selected;
+            if (!player.swapSlots(i, selected)) {
+                chat::error("Riptide: could not bring the trident to the hand");
+                finish();
+                return false;
+            }
+            return true;
+        }
+        chat::error("Riptide: no riptide trident found");
+        finish();
+        return false;
+    }
+    if (riptidePhase_ == 1) {  // aiming
+        if (!player.isInWater()) {
+            chat::error("Riptide aborted: no longer in water");
+            finish();
+            return false;
+        }
+        if (player.slotChangePending()) return true;
+        const Vec3d eye = player.eyePosition();
+        const Vec3d aim{riptideTarget_.x + 0.5, riptideTarget_.y + 1.0, riptideTarget_.z + 0.5};
+        const float yaw = rotation_utils::calcRotationFromVec3d(eye, aim, player.rotation()).yaw;
+        const Rotation wanted = riptideAim(eye, aim, yaw, eye.y);
+        look_.updateTarget(wanted, true, false, player.rotation());
+        const Rotation rot = player.rotation();
+        float dyaw = std::abs(rot.yaw - wanted.yaw);
+        while (dyaw > 180.f) dyaw -= 360.f;
+        if (dyaw < 1.0f && std::abs(rot.pitch - wanted.pitch) < 1.0f) {
+            // Riptide charges like a bow: hold use for a few ticks, launches on release.
+            if (riptideChargeTick_ == 0) {
+                releaseControl();
+                riptideThrowPos_ = player.position();
+                riptideChargeTick_ = ticks_;
+            }
+            player.holdUseItem(true);
+            if (ticks_ - riptideChargeTick_ >= 10) {
+                player.holdUseItem(false);
+                riptidePhase_ = 2;
+                riptideStartedTick_ = ticks_;
+                riptideChargeTick_ = 0;
+                logger::debug("riptide: launched at {}, yaw {:.1f} pitch {:.1f}", riptideTarget_, wanted.yaw,
+                              wanted.pitch);
+            }
+        }
+        return true;
+    }
+    // phase 2: wait for the boost, then for the landing to settle
+    if (ticks_ - riptideStartedTick_ > 20) {
+        const Vec3d p = player.position();
+        const double mx = p.x - riptideThrowPos_.x, mz = p.z - riptideThrowPos_.z;
+        if (mx * mx + mz * mz < 1.0) {
+            chat::error("Riptide produced no boost (trident without Riptide, or no longer in water)");
+            finish();
+            return false;
+        }
+    }
+    const Vec3d vel = player.velocity();
+    const double speed2 = vel.x * vel.x + vel.y * vel.y + vel.z * vel.z;
+    const Vec3d pos = player.position();
+    const double dx = pos.x - riptideThrowPos_.x, dz = pos.z - riptideThrowPos_.z;
+    const double moved = std::sqrt(dx * dx + dz * dz);
+    if (speed2 > 4.0) return true;  // still flying from the boost
+    if (moved > 3.0 && (player.onGround() || speed2 < 0.09)) {
+        const double tx = pos.x - (riptideTarget_.x + 0.5), tz = pos.z - (riptideTarget_.z + 0.5);
+        chat::info(std::format("Riptide traveled {:.1} blocks, landed {:.1} blocks from {} at {},{},{}",
+                               moved, std::sqrt(tx * tx + tz * tz), riptideTarget_,
+                               static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y)),
+                               static_cast<int>(std::floor(pos.z))));
+        finish();
+        return false;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------- autoWaterClutch
 
 void Bot::resetClutch(bool restoreSlot) {
@@ -1106,6 +1313,13 @@ void Bot::resetAutoFeatures() {
         pearlBusy_ = false;
         pearlPhase_ = 0;
         pearlPrevSlot_ = pearlSlot_ = -1;
+    }
+    if (riptideBusy_) {
+        if (riptidePrevSlot_ >= 0 && riptideSlot_ >= 0 && player_.valid() && player_.selectedSlot() == riptideSlot_)
+            player_.selectSlot(riptidePrevSlot_);
+        riptideBusy_ = false;
+        riptidePhase_ = 0;
+        riptidePrevSlot_ = riptideSlot_ = -1;
     }
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
