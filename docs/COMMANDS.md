@@ -255,7 +255,7 @@ Stations (crafting table, furnace, enchanting table, anvil, grindstone, chests..
 | `#craft list [item]` | List recipes visible in the open crafting interface for an item. Recipe tabs are selected automatically. |
 | `#craft once <item>` | Craft one batch of an item at the open crafting table, using the normal recipe-book selection. |
 | `#craft plan <item> <count>` / `#craft status` / `#craft state` | Show the ingredient plan / recursive production status / raw crafting-interface state. |
-| `#craft auto <station> <item> <count>` / `#craft <station> <item> <count>` | Full recursive production: walk to the station, gather/craft intermediates, craft the target and confirm the output. |
+| `#craft auto <station> <item> <count> [supply <location>]` / `#craft <station> <item> <count>` | Full recursive production: walk to the station, gather/craft intermediates, craft the target and confirm the output. With `supply <location>`, missing ingredients are first withdrawn from that registered storage location (trips included; progress via `#produce status`). |
 | `#gather [full\|remaining] [chest...]`, `#gather list\|status\|stop`, `#gather exclude\|include <item>`, `#gather craft <table> [furnace]` | Mine (and optionally craft) every material of the loaded schematic, depositing at registered chests. |
 | `#produce <table> <item> <additional> [supply\|-] [delivery\|-] [furnace\|-] [farmRadius]`, `#produce status` | Gather, harvest, smelt or craft whatever is missing for an item, then optionally deliver it somewhere. |
 | `#recipe <list\|set\|remove\|load\|save\|reset>` | Maintain the ingredient-dependency descriptions used by recursive production (native recipes stay authoritative). |

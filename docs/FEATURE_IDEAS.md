@@ -36,7 +36,7 @@ native function relocated in the current game dump first (see
 | Feature | Why / notes | Effort |
 |---|---|---|
 | ~~Rules / triggers engine (`#rule`)~~ **Done (2026-12-23)** | `#rule add <trigger> <action...>`: edge-triggered bindings evaluated every tick (10 s cooldown) — triggers `health<N`, `hunger<N`, `invfull`, `hostile[:dist]`, `item:`/`noitem:`; actions `eat` (forced eat cycle), `flee`, `stop`, `goto`, `deposit`. Verified live in a flat world (`invfull -> goto` walked the player to the target). Rules are per-session; the hunger trigger could not be exercised in Peaceful (hunger locked), and sleep was removed per user request so no night trigger exists. | M |
-| Craft from the storage network | `#craft`/`#produce` fetch ingredients from registered chests on their own, including the trips (partially there via `#gather`/`#produce` supply; generalize it). | M |
+| ~~Craft from the storage network~~ **Done (2026-12-23)** | `#craft auto <station> <item> <count> supply <location>` routes through SupplyProductionProcess: missing ingredients are withdrawn from the registered storage location (trips included) before recursive crafting. Verified live in a flat world (oak logs withdrawn from a chest, 16 sticks crafted and confirmed). | M |
 | Complete stations | `#brew` (brewing stand), `#smith` (smithing table: netherite upgrades + armor trims), `#stonecut`, `#loom`, `#cartography` — same registered-station + confirmed-action pattern as `#smelt`/`#repair`. | M |
 | Farm loop | Plant → wait → harvest → deposit at chests → return, looping. Combines `#farm`, `#harvest` and `#storage`. | M |
 | Missing crops & farm actions | Nether wart, cocoa, berries, kelp, mushrooms, chorus, beehives/honey, shearing, milking, egg collection, composter automation. | M |

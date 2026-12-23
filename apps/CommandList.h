@@ -29,7 +29,7 @@ inline constexpr std::array<PanelCommand, 133> panelCommands{{
     {"complete", "complete [command or setting prefix...]", "Suggest commands, settings and arguments"},
     {"construction", "construction <plan|start> [temporary|permanent] [supportBlock] [depth] | checkpoint | recover", "Plan foundations, inspect or recover a checkpointed build"},
     {"cost", "cost", "Dev: show movement costs from the player's position"},
-    {"craft", "craft <plan item count | auto station item count | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions"},
+    {"craft", "craft <plan item count | auto station item count [supply location] | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions; auto with supply fetches missing ingredients from a registered storage location first"},
     {"cure", "cure; status; stop", "Cure the nearest zombie villager: splash weakness, feed a golden apple and wait for the cure (items must be in the inventory)"},
     {"deathrecovery", "deathrecovery on|off|status", "After respawning, walk back to the death location, pick up drops and re-equip the active loadout (setting deathRecovery)"},
     {"debug", "debug", "Show data read from the game (check offsets)"},

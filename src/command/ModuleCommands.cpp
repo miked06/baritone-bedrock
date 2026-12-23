@@ -946,7 +946,7 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             else chat::info("Creative discard submitted; verify the normal server response and #inv before continuing");
         });
     }});
-    manager.add({{"craft"}, "craft <plan item count | auto station item count | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions", [&bot](const Args& args) {
+    manager.add({{"craft"}, "craft <plan item count | auto station item count [supply location] | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions; auto with supply fetches missing ingredients from a registered storage location first", [&bot](const Args& args) {
         if (args.size() == 1 && args[0] == "status") {
             auto& production = bot.baritone().production();
             chat::info((production.isActive() ? production.displayName() : "Recursive production idle") +
@@ -955,7 +955,7 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         if (args.size() == 3 && args[0] == "plan") {
             bot.baritone().production().start(bot.recipeBook(), {}, args[1], parseInt(args[2], "additional output"), false); return;
         }
-        if (args.size() == 4 && args[0] == "auto") {
+        if ((args.size() == 4 || args.size() == 6) && args[0] == "auto") {
             bot.prepareTasks(); const auto& locations = bot.baritone().storage().locations();
             const auto found = locations.find(args[1]);
             if (found == locations.end()) throw CommandError("Register the crafting table with #storage add first");
@@ -963,6 +963,15 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             const int count = parseInt(args[3], "additional output");
             if (count < 1 || count > 2304) throw CommandError("Additional output must be 1..2304");
             bot.cancelAll();
+            if (args.size() == 6) {
+                // Supply-aware crafting: withdraw missing ingredients from the
+                // named registered storage location first (the #produce path).
+                if (args[4] != "supply") throw CommandError("Usage: #craft auto <station> <item> <count> [supply <location>]");
+                if (!locations.contains(args[5])) throw CommandError("Unknown registered storage location: " + args[5]);
+                bot.baritone().produce().start(bot.recipeBook(), position, args[2], count, args[5]);
+                chat::info(std::format("Crafting {} with supply from {}; progress with #produce status", args[2], args[5]));
+                return;
+            }
             bot.baritone().production().start(bot.recipeBook(), position, args[2], count, true); return;
         }
         if (args.size()==1 && args[0]=="state") {
