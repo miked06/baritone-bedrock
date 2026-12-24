@@ -34,6 +34,7 @@
 #include "baritone/process/UndoProcess.h"
 #include "baritone/process/RepairProcess.h"
 #include "baritone/process/SmithProcess.h"
+#include "baritone/process/StonecutterProcess.h"
 #include "baritone/process/MendingProcess.h"
 #include "baritone/process/CureProcess.h"
 #include "baritone/process/DeathRecoveryProcess.h"
@@ -95,6 +96,7 @@ public:
     UndoProcess& undo() { return undo_; }
     RepairProcess& repair() { return repair_; }
     SmithProcess& smith() { return smith_; }
+    StonecutterProcess& stonecut() { return stonecut_; }
     MendingProcess& mending() { return mending_; }
     FishingProcess& fishing() { return fishing_; }
     CureProcess& cure() { return cure_; }
@@ -152,6 +154,7 @@ private:
     UndoProcess undo_;
     RepairProcess repair_;
     SmithProcess smith_;
+    StonecutterProcess stonecut_;
     MendingProcess mending_;
     FishingProcess fishing_;
     CureProcess cure_;

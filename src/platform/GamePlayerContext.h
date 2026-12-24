@@ -102,6 +102,8 @@ public:
     bool setEnchantOptionHold(bool hold) override;
     bool tapEnchantDeposit(int inventorySlot, const std::string& dstCollection, int count) override;
     bool tapSmithDeposit(int inventorySlot, const std::string& dstCollection, int count, int dstIndex = 0) override;
+    bool tapStonecutterDeposit(int inventorySlot, const std::string& dstCollection) override;
+    bool selectStonecutterRecipe(const std::string& outputItem) override;
     bool moveToOffhand(int inventorySlot) override;
     bool selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) override;
     bool tapTradeDeposit(int inventorySlot, const std::string& dstCollection, int count) override;

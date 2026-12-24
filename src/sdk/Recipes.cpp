@@ -577,6 +577,49 @@ CraftDispatch craftTap(void* control, const Slot& target, const Slot& source, st
 }
 }
 
+// Stonecutter controller: selected by vtable from the manager callback map
+// (0x105F80E0 on 26.71, measured live; vt11 handlePlaceAll 0x7E97F40).
+void* stonecutterController(LocalPlayer& player) {
+    auto* manager = player.containerManager();
+    if (!manager || !mem::isReadable(manager, 0x108)) return nullptr;
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return nullptr;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (!mem::isReadable(pointer, 0x200)) continue;
+        if (reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) != base + 0x105F80E0) continue;
+        if (reinterpret_cast<uintptr_t>(mem::vtable(pointer)[11]) != base + 0x7E97F40) return nullptr;
+        return const_cast<void*>(pointer);
+    }
+    return nullptr;
+}
+
+std::vector<int> stonecutterTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                       const std::string& dstCollection, int dstIndex, int count) {
+    std::vector<int> ids;
+    if (captured || count < 1) return ids;
+    auto* control = stonecutterController(player);
+    if (!control) return ids;
+    Slot source{srcCollection, srcIndex};
+    Slot dst{dstCollection, dstIndex};
+    struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
+    SelectedSlotInfo selected{&source, count, 0};
+    CaptureScope scope(ids);
+    mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    return ids;
+}
+
+// The stonecutter recipe list lives on the controller model; selecting a
+// recipe is done by clicking its entry through the generic selection path
+// when available. Until the model layout is mapped, this reports false and
+// the process relies on the result preview already matching (single-recipe
+// inputs show their first option by default is NOT assumed).
+bool selectStonecutterRecipe(LocalPlayer& player, const std::string& outputItem) {
+    (void)player;
+    (void)outputItem;
+    return false;
+}
+
 std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
                                     const std::string& dstCollection, int dstIndex, int count) {
     std::vector<int> ids;

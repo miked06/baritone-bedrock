@@ -230,6 +230,27 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         chat::info(std::format("Smithing {}x at {} (input slot {}, material slot {}{})", repeats, args[0], inputSlot, materialSlot,
                                templateSlot >= 0 ? std::format(", template slot {}", templateSlot) : std::string{}));
     }});
+    manager.add({{"stonecut"}, "stonecut <station> <inputSlot> <outputItem> [repeats]|status", "Cut stone-family blocks at a registered stonecutter (input slot 0-35)", [&bot](const Args& args) {
+        auto& process = bot.baritone().stonecut();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Stonecutting in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Stonecutting complete" : "Stonecutting idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 4) throw CommandError("Usage: #stonecut <station> <inputSlot> <outputItem> [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the stonecutter with #storage add first");
+        const int inputSlot = parseInt(args[1], "input slot");
+        const int repeats = args.size() == 4 ? parseInt(args[3], "repeats") : 1;
+        bot.cancelAll();
+        try { process.start(found->second, inputSlot, args[2], repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Stonecutting {}x {} at {} (input slot {})", repeats, args[2], args[0], inputSlot));
+    }});
     manager.add({{"riptide"}, "riptide <x> <y> <z>|status", "Launch yourself toward a target block with a riptide trident (must be in water holding a riptide trident; ~ offsets allowed); refuses lava/fire landings", [&bot](const Args& args) {
         if (args.size() == 1 && args[0] == "status") {
             chat::info(std::format("Riptide {}", bot.riptideBusy() ? "in progress" : "idle"));

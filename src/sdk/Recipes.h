@@ -61,6 +61,14 @@ bool enchantOptionsPreserve();
 // the smithing inputs are rejected by the server (result 55).
 std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
                                     const std::string& dstCollection, int dstIndex, int count);
+// Stonecutter: tap-deposit into the input collection through the open
+// stonecutter controller's handlePlaceAll (vtable slot 11), selected by
+// vtable from the manager callback map.
+std::vector<int> stonecutterTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                       const std::string& dstCollection, int dstIndex, int count);
+// Selects the stonecutter recipe whose output is `outputItem` (result preview
+// must then show it). Returns false when no matching recipe was selected.
+bool selectStonecutterRecipe(LocalPlayer& player, const std::string& outputItem);
 
 // RAII guard used by the recalculateOptions detour: flips both guards for
 // the guarded call and restores them afterwards. Inert when the model chain

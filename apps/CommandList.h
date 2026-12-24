@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 134> panelCommands{{
+inline constexpr std::array<PanelCommand, 135> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -118,6 +118,7 @@ inline constexpr std::array<PanelCommand, 134> panelCommands{{
     {"slot", "slot <0-8>", "Dev: select a hotbar slot"},
     {"smelt", "smelt station input output count fuel fuelCount", "Load an empty registered furnace, wait for a one-to-one recipe and collect the output"},
     {"smith", "smith <station> <inputSlot> <materialSlot> [templateSlot] [repeats]|status", "Upgrade or trim an item at a registered smithing table (slots 0-35; template optional; repeats 1-64)"},
+    {"stonecut", "stonecut <station> <inputSlot> <outputItem> [repeats]|status", "Cut stone-family blocks at a registered stonecutter (input slot 0-35)"},
     {"stop", "stop", "Stop all bot activity"},
     {"storage", "storage <add|remove|list|open|inspect|scan|find|sort|withdraw|deposit>", "Register containers, transfer supplies and return to the interrupted task"},
     {"surface", "surface", "Go up to the surface"},

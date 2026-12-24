@@ -508,7 +508,7 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
         name != "minecraft:furnace" && name != "minecraft:lit_furnace" && name != "minecraft:crafting_table" &&
         name != "minecraft:blast_furnace" && name != "minecraft:lit_blast_furnace" && name != "minecraft:smoker" && name != "minecraft:lit_smoker" &&
         name != "minecraft:anvil" && name != "minecraft:chipped_anvil" && name != "minecraft:damaged_anvil" && name != "minecraft:grindstone" &&
-        name != "minecraft:smithing_table" && name != "minecraft:stonecutter" &&
+        name != "minecraft:smithing_table" && name != "minecraft:stonecutter" && name != "minecraft:stonecutter_block" &&
         name != "minecraft:loom" && name != "minecraft:cartography_table" && name != "minecraft:brewing_stand" &&
         name != "minecraft:enchanting_table") {
         transferError_ = "The registered block is not a supported container or workstation"; return false;
@@ -600,7 +600,8 @@ std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
             view.networkName != 22 && view.networkName != 23 && view.networkName != 31 && view.networkName != 32 && view.networkName != 33 &&
             view.networkName != 47 && view.networkName != 48 && view.networkName != 49 &&
             view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52 &&
-            view.networkName != 3 && view.networkName != 4 && view.networkName != 5 && view.networkName != 61) continue;
+            view.networkName != 3 && view.networkName != 4 && view.networkName != 5 && view.networkName != 61 &&
+            view.networkName != 53 && view.networkName != 54) continue;  // stonecutter input(53)/result(54)
         for (int i = 0; i < view.size; ++i) {
             auto ref = sdk::containerSlotRef(*player_, view.name, i);
             uint32_t dynamic = 0; std::memcpy(&dynamic, ref.name.data() + 4, sizeof(dynamic));
@@ -714,6 +715,27 @@ bool GamePlayerContext::tapSmithDeposit(int inventorySlot, const std::string& ds
     Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
     transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
     transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::tapStonecutterDeposit(int inventorySlot, const std::string& dstCollection) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::stonecutterTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                                inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                                dstCollection, 0, 1);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::selectStonecutterRecipe(const std::string& outputItem) {
+    return player_ && sdk::selectStonecutterRecipe(*player_, outputItem);
 }
 bool GamePlayerContext::moveToOffhand(int inventorySlot) {
     if (!player_ || inventorySlot < 0 || inventorySlot >= 36) return false;
