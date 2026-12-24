@@ -501,12 +501,15 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
         transferError_ = "Container out of reach";
         return false;
     }
-    const auto* block = region_->getBlock(toSdk(pos)); if (!block) return false;
+    const auto* block = region_->getBlock(toSdk(pos));
+    if (!block) return false;
     const auto name = block->serializationId().string("name").value_or("");
     if (name != "minecraft:chest" && name != "minecraft:trapped_chest" && name != "minecraft:barrel" && name.find("shulker_box") == std::string::npos &&
         name != "minecraft:furnace" && name != "minecraft:lit_furnace" && name != "minecraft:crafting_table" &&
         name != "minecraft:blast_furnace" && name != "minecraft:lit_blast_furnace" && name != "minecraft:smoker" && name != "minecraft:lit_smoker" &&
         name != "minecraft:anvil" && name != "minecraft:chipped_anvil" && name != "minecraft:damaged_anvil" && name != "minecraft:grindstone" &&
+        name != "minecraft:smithing_table" && name != "minecraft:stonecutter" &&
+        name != "minecraft:loom" && name != "minecraft:cartography_table" && name != "minecraft:brewing_stand" &&
         name != "minecraft:enchanting_table") {
         transferError_ = "The registered block is not a supported container or workstation"; return false;
     }
@@ -534,8 +537,9 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
         // Anvil shapes are non-colliding for the classifier, so rays pass
         // through them to the block underneath: a hit in the anvil column
         // (the anvil itself or the block below) still identifies it — open
-        // it directly on its top face.
-        const bool anvilLike = name.find("anvil") != std::string::npos;
+        // it directly on its top face. Low workstations (smithing table) have
+        // the same thin-collision miss, so they share the fallback.
+        const bool anvilLike = name.find("anvil") != std::string::npos || name == "minecraft:smithing_table";
         bool throughAnvil = false;
         if (anvilLike) {
             aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), {target.x, pos.y + 1.0, target.z}, rotation());
@@ -586,11 +590,17 @@ std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
         static std::set<std::string> loggedViews;
         if (loggedViews.insert(view.name + "#" + std::to_string(view.networkName)).second)
             logger::debug("Container view: {} network {} slots {}", view.name, view.networkName, view.size);
-        if (view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
+        // Distinct smithing collections share network ids (3/4/5/61) with other
+        // screens' views: admit them by name even when another screen's view
+        // with the same network id was processed first (dedup is per slot ref).
+        const bool isSmithingView = view.name.starts_with("smithing_table_");
+        if (!isSmithingView &&
+            view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
             view.networkName != 24 && view.networkName != 25 && view.networkName != 26 && view.networkName != 45 && view.networkName != 46 &&
             view.networkName != 22 && view.networkName != 23 && view.networkName != 31 && view.networkName != 32 && view.networkName != 33 &&
             view.networkName != 47 && view.networkName != 48 && view.networkName != 49 &&
-            view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52) continue;
+            view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52 &&
+            view.networkName != 3 && view.networkName != 4 && view.networkName != 5 && view.networkName != 61) continue;
         for (int i = 0; i < view.size; ++i) {
             auto ref = sdk::containerSlotRef(*player_, view.name, i);
             uint32_t dynamic = 0; std::memcpy(&dynamic, ref.name.data() + 4, sizeof(dynamic));
@@ -682,6 +692,24 @@ bool GamePlayerContext::tapEnchantDeposit(int inventorySlot, const std::string& 
     const auto ids = sdk::enchantTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
                                             inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
                                             dstCollection, 0, count);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::tapSmithDeposit(int inventorySlot, const std::string& dstCollection, int count, int dstIndex) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 || count < 1)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, dstIndex);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to)) || count > from->count()) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::smithingTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                            inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                            dstCollection, dstIndex, count);
     if (ids.empty()) return false;
     Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
     transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);

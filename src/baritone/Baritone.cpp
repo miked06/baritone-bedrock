@@ -40,6 +40,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
       maintenance_(*this),
       undo_(*this),
       repair_(*this),
+      smith_(*this),
       mending_(*this),
       fishing_(*this),
       cure_(*this),
@@ -76,6 +77,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
     control_.registerProcess(&maintenance_);
     control_.registerProcess(&undo_);
     control_.registerProcess(&repair_);
+    control_.registerProcess(&smith_);
     control_.registerProcess(&mending_);
     control_.registerProcess(&fishing_);
     control_.registerProcess(&cure_);

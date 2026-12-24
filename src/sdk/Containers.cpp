@@ -109,6 +109,12 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     else if (result.name[0]==48) result.slot+=5;
     else if (result.name[0]==50) result.slot+=16;
     else if (result.name[0]==51) result.slot+=17;
+    // Smithing shared-UI numbering (measured live from the server receipts):
+    // input network 3 uses slot 51, material network 4 uses 52, template
+    // network 61 uses 53.
+    else if (result.name[0]==3) result.slot+=51;
+    else if (result.name[0]==4) result.slot+=52;
+    else if (result.name[0]==61) result.slot+=53;
     return result;
 }
 const ItemStack* containerItem(LocalPlayer& player, const ContainerSlotRef& ref) {

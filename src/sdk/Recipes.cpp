@@ -577,6 +577,36 @@ CraftDispatch craftTap(void* control, const Slot& target, const Slot& source, st
 }
 }
 
+std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                    const std::string& dstCollection, int dstIndex, int count) {
+    std::vector<int> ids;
+    if (captured || count < 1) return ids;
+    auto* manager = player.containerManager();
+    if (!manager || !mem::isReadable(manager, 0x108)) return ids;
+    // SmithingContainerManagerController (vtable 0x105F7FC0 on 26.71, measured
+    // live in the callback map): select it by vtable and validate vt11.
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return ids;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    void* control = nullptr;
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (!mem::isReadable(pointer, 0x200)) continue;
+        if (reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) != base + 0x105F7FC0) continue;
+        if (reinterpret_cast<uintptr_t>(mem::vtable(pointer)[11]) != base + 0x65C6200) return ids;
+        control = const_cast<void*>(pointer);
+        break;
+    }
+    if (!control) return ids;
+    if (!control) return ids;
+    Slot source{srcCollection, srcIndex};
+    Slot dst{dstCollection, dstIndex};
+    struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
+    SelectedSlotInfo selected{&source, count, 0};
+    CaptureScope scope(ids);
+    mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    return ids;
+}
+
 bool selectRecipeTab(LocalPlayer& player, int tab) {
     // The screen controller references the CraftingContainerManagerController
     // (the object controller() finds in the manager callbacks), not the

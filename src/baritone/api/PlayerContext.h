@@ -148,6 +148,7 @@ public:
     virtual int enchantOptionCount() { return -1; }
     virtual bool setEnchantOptionHold(bool /*hold*/) { return false; }
     virtual bool tapEnchantDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
+    virtual bool tapSmithDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/, int /*dstIndex*/ = 0) { return false; }
     // Moves one item from an inventory slot into the offhand (opens the
     // inventory screen if needed, sends a tracked transfer, closes it).
     // Call repeatedly; true while in progress or done, false on failure.

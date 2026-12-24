@@ -33,6 +33,7 @@
 #include "baritone/process/ToolMaintenanceProcess.h"
 #include "baritone/process/UndoProcess.h"
 #include "baritone/process/RepairProcess.h"
+#include "baritone/process/SmithProcess.h"
 #include "baritone/process/MendingProcess.h"
 #include "baritone/process/CureProcess.h"
 #include "baritone/process/DeathRecoveryProcess.h"
@@ -93,6 +94,7 @@ public:
     ActionHistory& history() { return history_; }
     UndoProcess& undo() { return undo_; }
     RepairProcess& repair() { return repair_; }
+    SmithProcess& smith() { return smith_; }
     MendingProcess& mending() { return mending_; }
     FishingProcess& fishing() { return fishing_; }
     CureProcess& cure() { return cure_; }
@@ -149,6 +151,7 @@ private:
     ActionHistory history_;
     UndoProcess undo_;
     RepairProcess repair_;
+    SmithProcess smith_;
     MendingProcess mending_;
     FishingProcess fishing_;
     CureProcess cure_;

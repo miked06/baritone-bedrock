@@ -203,6 +203,33 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         bot.addRule(std::move(rule));
         chat::info(std::format("Rule added: {} -> {}", trig, args[2]));
     }});
+    manager.add({{"smith"}, "smith <station> <inputSlot> <materialSlot> [templateSlot] [repeats]|status", "Upgrade or trim an item at a registered smithing table (slots 0-35; template optional; repeats 1-64)", [&bot](const Args& args) {
+        auto& process = bot.baritone().smith();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Smithing in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Smithing complete" : "Smithing idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 5) throw CommandError("Usage: #smith <station> <inputSlot> <materialSlot> [templateSlot] [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the smithing table with #storage add first");
+        const int inputSlot = parseInt(args[1], "input slot"), materialSlot = parseInt(args[2], "material slot");
+        int templateSlot = -1, repeats = 1;
+        if (args.size() >= 4) templateSlot = parseInt(args[3], "template slot");
+        if (args.size() == 5) repeats = parseInt(args[4], "repeats");
+        if (inputSlot < 0 || inputSlot > 35 || materialSlot < 0 || materialSlot > 35 ||
+            templateSlot < -1 || templateSlot > 35 || repeats < 1 || repeats > 64)
+            throw CommandError("Slots must be 0..35 (template -1 or omitted) and repeats 1..64");
+        bot.cancelAll();
+        try { process.start(found->second, inputSlot, materialSlot, templateSlot, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Smithing {}x at {} (input slot {}, material slot {}{})", repeats, args[0], inputSlot, materialSlot,
+                               templateSlot >= 0 ? std::format(", template slot {}", templateSlot) : std::string{}));
+    }});
     manager.add({{"riptide"}, "riptide <x> <y> <z>|status", "Launch yourself toward a target block with a riptide trident (must be in water holding a riptide trident; ~ offsets allowed); refuses lava/fire landings", [&bot](const Args& args) {
         if (args.size() == 1 && args[0] == "status") {
             chat::info(std::format("Riptide {}", bot.riptideBusy() ? "in progress" : "idle"));

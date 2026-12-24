@@ -55,6 +55,13 @@ std::vector<int> performTrade(LocalPlayer& player, int tier, int index);
 bool tradeCreateResult(LocalPlayer& player, const ItemStack& item);
 bool enchantOptionsPreserve();
 
+// Smithing: tap-deposit through the open smithing screen controller's
+// handlePlaceAll (vtable slot 11), looked up by its manager back-reference
+// (control+0x12E0) so no controller vtable RVA is needed. Raw transfers to
+// the smithing inputs are rejected by the server (result 55).
+std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                    const std::string& dstCollection, int dstIndex, int count);
+
 // RAII guard used by the recalculateOptions detour: flips both guards for
 // the guarded call and restores them afterwards. Inert when the model chain
 // or the vtable slot does not match the 26.71 measurements.
