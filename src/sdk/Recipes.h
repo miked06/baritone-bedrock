@@ -69,6 +69,14 @@ std::vector<int> stonecutterTapDeposit(LocalPlayer& player, const std::string& s
 // Selects the stonecutter recipe whose output is `outputItem` (result preview
 // must then show it). Returns false when no matching recipe was selected.
 bool selectStonecutterRecipe(LocalPlayer& player, const std::string& outputItem);
+// Loom: tap-deposit through the loom controller's handlePlaceAll (vtable
+// slot 11); the controller is identified in the manager callback map.
+std::vector<int> loomTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                const std::string& dstCollection, int dstIndex, int count);
+// Selects a built-in loom pattern by GUI entry id (0..63); still being mapped.
+bool selectLoomPattern(LocalPlayer& player, int patternId);
+// Dev: log the loom controller/model layout (pattern-selection mapping).
+void loomDump(LocalPlayer& player, const std::string& tag);
 
 // RAII guard used by the recalculateOptions detour: flips both guards for
 // the guarded call and restores them afterwards. Inert when the model chain

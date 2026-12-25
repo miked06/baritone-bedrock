@@ -151,6 +151,8 @@ public:
     virtual bool tapSmithDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/, int /*dstIndex*/ = 0) { return false; }
     virtual bool tapStonecutterDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/) { return false; }
     virtual bool selectStonecutterRecipe(const std::string& /*outputItem*/) { return false; }
+    virtual bool tapLoomDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/) { return false; }
+    virtual bool selectLoomPattern(int /*patternId*/) { return false; }
     // Moves one item from an inventory slot into the offhand (opens the
     // inventory screen if needed, sends a tracked transfer, closes it).
     // Call repeatedly; true while in progress or done, false on failure.

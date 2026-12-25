@@ -620,6 +620,90 @@ bool selectStonecutterRecipe(LocalPlayer& player, const std::string& outputItem)
     return false;
 }
 
+// Loom controller: identified live by dumping the manager callback map
+// vtables on first use (vt11 handlePlaceAll is then validated before calls).
+void* loomController(LocalPlayer& player) {
+    auto* manager = player.containerManager();
+    if (!manager || !mem::isReadable(manager, 0x108)) return nullptr;
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return nullptr;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    // Pinned from the live diag dump with the loom screen open (single
+    // candidate in the callback map; deposits confirmed by server receipts).
+    static constexpr std::uintptr_t loomVt = 0x105F5A30, loomVt11 = 0x7E2FE30;
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (!mem::isReadable(pointer, 0x200)) continue;
+        if (reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) != base + loomVt) continue;
+        if (loomVt11 && reinterpret_cast<uintptr_t>(mem::vtable(pointer)[11]) != base + loomVt11) return nullptr;
+        return const_cast<void*>(pointer);
+    }
+    return nullptr;
+}
+
+std::vector<int> loomTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                const std::string& dstCollection, int dstIndex, int count) {
+    std::vector<int> ids;
+    if (captured || count < 1) return ids;
+    auto* control = loomController(player);
+    logger::debug("loomTapDeposit: control {} src {}:{} dst {}:{}", control, srcCollection, srcIndex, dstCollection, dstIndex);
+    if (!control) return ids;
+    Slot source{srcCollection, srcIndex};
+    Slot dst{dstCollection, dstIndex};
+    struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
+    SelectedSlotInfo selected{&source, count, 0};
+    CaptureScope scope(ids);
+    const bool handled = mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    logger::debug("loomTapDeposit: handlePlaceAll -> {} captured {}", handled, ids.size());
+    return ids;
+}
+
+void loomDump(LocalPlayer& player, const std::string& tag) {
+    const std::string pfx = "loomdump" + (tag.empty() ? std::string{} : "<" + tag + ">");
+    auto* control = loomController(player);
+    logger::info("{} control {}", pfx, control);
+    if (!control) return;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    auto vtText = [&](const void* obj, int count) {
+        std::string out;
+        if (!mem::isReadable(obj, 8)) return out;
+        const auto* vt = mem::vtable(obj);
+        if (!mem::isReadable(vt, count * 8)) return out;
+        for (int i = 0; i < count; ++i) {
+            const auto fn = reinterpret_cast<uintptr_t>(vt[i]);
+            out += std::format(" {}:{:+x}", i, static_cast<int64_t>(fn - base));
+        }
+        return out;
+    };
+    logger::info("{} control vt{}", pfx, vtText(control, 48));
+    if (mem::isReadable(control, 0x2C0)) {
+        for (int off = 8; off < 0x2C0; off += 8) {
+            const auto* sub = mem::member<const void*>(control, off);
+            if (!sub || !mem::isReadable(sub, 8)) continue;
+            const auto vt = reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(sub));
+            if (vt < base || vt >= base + 0x12000000) continue;
+            logger::info("{} sub +0x{:X} {} vt+0x{:X} vt11+0x{:X}", pfx, off, sub, vt - base,
+                         reinterpret_cast<uintptr_t>(mem::vtable(sub)[11]) - base);
+        }
+    }
+    const auto* model = mem::member<const void*>(control, 0xB8);
+    logger::info("{} model {}", pfx, model);
+    if (!mem::isReadable(model, 0x400)) return;
+    logger::info("{} model vt{}", pfx, vtText(model, 48));
+    const auto* bytes = static_cast<const uint8_t*>(model);
+    for (int off = 0; off < 0x400; off += 16) {
+        std::string hex;
+        for (int i = 0; i < 16; ++i) hex += std::format(" {:02x}", bytes[off + i]);
+        logger::info("{} model+0x{:03X}:{}", pfx, off, hex);
+    }
+}
+
+// Built-in pattern selection still needs the controller model layout mapped.
+bool selectLoomPattern(LocalPlayer& player, int patternId) {
+    (void)player;
+    (void)patternId;
+    return false;
+}
+
 std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
                                     const std::string& dstCollection, int dstIndex, int count) {
     std::vector<int> ids;

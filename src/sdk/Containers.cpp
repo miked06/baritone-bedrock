@@ -118,6 +118,12 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     else if (result.name[0]==48) result.slot+=5;
     else if (result.name[0]==50) result.slot+=16;
     else if (result.name[0]==51) result.slot+=17;
+    // Loom shared-UI numbering (input receipt measured live: container 41
+    // slot 9; dye/material/result following the UI slot order 10/11/12).
+    else if (result.name[0]==41) result.slot+=9;
+    else if (result.name[0]==42) result.slot+=10;
+    else if (result.name[0]==43) result.slot+=11;
+    else if (result.name[0]==44) result.slot+=12;
     return result;
 }
 const ItemStack* containerItem(LocalPlayer& player, const ContainerSlotRef& ref) {

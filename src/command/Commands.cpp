@@ -35,6 +35,7 @@
 #include "core/Paths.h"
 #include "core/Safe.h"
 #include "sdk/Game.h"
+#include "sdk/Recipes.h"
 
 namespace command {
 namespace {
@@ -1480,6 +1481,13 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      if (!mem::isReadable(reinterpret_cast<const void*>(addr), 8)) throw CommandError("Unreadable address");
                      hexDump(args[0], reinterpret_cast<const void*>(addr), size);
                      chat::info("Dump written to log.txt");
+                 }});
+
+    manager.add({{"loomdump"}, "loomdump [tag]", "Dev: log the loom controller/model layout",
+                 [](const Args& args) {
+                     auto& player = requirePlayer();
+                     sdk::loomDump(player, args.empty() ? std::string{} : args[0]);
+                     chat::info("Loom dump written to log.txt");
                  }});
 
     manager.add({{"quiet"}, "quiet <on|off>", "Dev: hide bot messages in chat (they remain in log.txt)",

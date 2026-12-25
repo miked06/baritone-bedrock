@@ -251,6 +251,31 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info(std::format("Stonecutting {}x {} at {} (input slot {})", repeats, args[2], args[0], inputSlot));
     }});
+    manager.add({{"loom"}, "loom <station> <bannerSlot> <dyeSlot> [patternSlot] [patternId] [repeats]|status", "Apply a banner pattern at a registered loom (slots 0-35; pattern item and built-in pattern selection optional as mapped)", [&bot](const Args& args) {
+        auto& process = bot.baritone().loom();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Looming in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Looming complete" : "Looming idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 6) throw CommandError("Usage: #loom <station> <bannerSlot> <dyeSlot> [patternSlot|-1] [patternId|-1] [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the loom with #storage add first");
+        const int bannerSlot = parseInt(args[1], "banner slot"), dyeSlot = parseInt(args[2], "dye slot");
+        int patternSlot = -1, patternId = -1, repeats = 1;
+        if (args.size() >= 4) patternSlot = parseInt(args[3], "pattern slot");
+        if (args.size() >= 5) patternId = parseInt(args[4], "pattern id");
+        if (args.size() == 6) repeats = parseInt(args[5], "repeats");
+        bot.cancelAll();
+        try { process.start(found->second, bannerSlot, dyeSlot, patternSlot, patternId, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Looming {}x at {} (banner slot {}, dye slot {}{})", repeats, args[0], bannerSlot, dyeSlot,
+                               patternSlot >= 0 ? std::format(", pattern slot {}", patternSlot) : std::string{}));
+    }});
     manager.add({{"riptide"}, "riptide <x> <y> <z>|status", "Launch yourself toward a target block with a riptide trident (must be in water holding a riptide trident; ~ offsets allowed); refuses lava/fire landings", [&bot](const Args& args) {
         if (args.size() == 1 && args[0] == "status") {
             chat::info(std::format("Riptide {}", bot.riptideBusy() ? "in progress" : "idle"));

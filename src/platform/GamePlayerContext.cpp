@@ -590,10 +590,10 @@ std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
         static std::set<std::string> loggedViews;
         if (loggedViews.insert(view.name + "#" + std::to_string(view.networkName)).second)
             logger::debug("Container view: {} network {} slots {}", view.name, view.networkName, view.size);
-        // Distinct smithing collections share network ids (3/4/5/61) with other
+        // Distinct smithing/loom collections share network ids with other
         // screens' views: admit them by name even when another screen's view
         // with the same network id was processed first (dedup is per slot ref).
-        const bool isSmithingView = view.name.starts_with("smithing_table_");
+        const bool isSmithingView = view.name.starts_with("smithing_table_") || view.name.starts_with("loom_");
         if (!isSmithingView &&
             view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
             view.networkName != 24 && view.networkName != 25 && view.networkName != 26 && view.networkName != 45 && view.networkName != 46 &&
@@ -736,6 +736,27 @@ bool GamePlayerContext::tapStonecutterDeposit(int inventorySlot, const std::stri
 }
 bool GamePlayerContext::selectStonecutterRecipe(const std::string& outputItem) {
     return player_ && sdk::selectStonecutterRecipe(*player_, outputItem);
+}
+bool GamePlayerContext::tapLoomDeposit(int inventorySlot, const std::string& dstCollection) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::loomTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                         inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                         dstCollection, 0, 1);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::selectLoomPattern(int patternId) {
+    return player_ && sdk::selectLoomPattern(*player_, patternId);
 }
 bool GamePlayerContext::moveToOffhand(int inventorySlot) {
     if (!player_ || inventorySlot < 0 || inventorySlot >= 36) return false;

@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 135> panelCommands{{
+inline constexpr std::array<PanelCommand, 137> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -71,6 +71,8 @@ inline constexpr std::array<PanelCommand, 135> panelCommands{{
     {"litematica", "litematica [file [x y z]|action|1]", "Preview a Litematica file, or build the currently loaded Bedrock schematic"},
     {"loadout", "loadout <capture|set|list|check|equip|use|off|remove|load|reset>", "Save inventory quantities, equip hotbar roles and preserve minimum item reserves"},
     {"look", "look <yaw> <pitch>", "Test: force the player's rotation"},
+    {"loom", "loom <station> <bannerSlot> <dyeSlot> [patternSlot] [patternId] [repeats]|status", "Apply a banner pattern at a registered loom (slots 0-35; pattern item and built-in pattern selection optional as mapped)"},
+    {"loomdump", "loomdump [tag]", "Dev: log the loom controller/model layout"},
     {"maintenance", "maintenance <on [remainingPercent]|off|check>", "Replace worn tools through confirmed swaps; pause if a suitable spare is unavailable"},
     {"mapgoto", "mapgoto world_key dimension x z", "Navigate from a map selection after checking the world and dimension"},
     {"merge", "merge sourceSlot destinationSlot count", "Move a quantity between compatible inventory piles through a normal server request"},
