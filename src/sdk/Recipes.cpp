@@ -676,6 +676,14 @@ void loomDump(LocalPlayer& player, const std::string& tag) {
     };
     logger::info("{} control vt{}", pfx, vtText(control, 48));
     if (mem::isReadable(control, 0x2C0)) {
+        const auto* cb = static_cast<const uint8_t*>(control);
+        for (int off = 0; off < 0x2C0; off += 16) {
+            std::string hex;
+            for (int i = 0; i < 16; ++i) hex += std::format(" {:02x}", cb[off + i]);
+            logger::info("{} control+0x{:03X}:{}", pfx, off, hex);
+        }
+    }
+    if (mem::isReadable(control, 0x2C0)) {
         for (int off = 8; off < 0x2C0; off += 8) {
             const auto* sub = mem::member<const void*>(control, off);
             if (!sub || !mem::isReadable(sub, 8)) continue;
@@ -694,6 +702,19 @@ void loomDump(LocalPlayer& player, const std::string& tag) {
         std::string hex;
         for (int i = 0; i < 16; ++i) hex += std::format(" {:02x}", bytes[off + i]);
         logger::info("{} model+0x{:03X}:{}", pfx, off, hex);
+    }
+    // Preview ItemStackBase embedded at controller+0x110 (getTakeableItemStackBase fallback).
+    const auto* preview = reinterpret_cast<const ItemStack*>(static_cast<const uint8_t*>(control) + 0x110);
+    if (mem::isReadable(preview, 0xA0)) {
+        logger::info("{} preview name={} count={} damage={} custom={} empty={}", pfx,
+                     preview->item() ? preview->item()->name() : std::string{"<null>"},
+                     preview->count(), preview->damage(), preview->customName(), preview->empty());
+        const auto* pb = reinterpret_cast<const uint8_t*>(preview);
+        for (int off = 0; off < 0xA0; off += 16) {
+            std::string hex;
+            for (int i = 0; i < 16; ++i) hex += std::format(" {:02x}", pb[off + i]);
+            logger::info("{} preview+0x{:03X}:{}", pfx, off, hex);
+        }
     }
 }
 
