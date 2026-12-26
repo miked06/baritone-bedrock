@@ -251,6 +251,27 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info(std::format("Stonecutting {}x {} at {} (input slot {})", repeats, args[2], args[0], inputSlot));
     }});
+    manager.add({{"cartography"}, "cartography <station> <inputSlot> <additionalSlot> [repeats]|status", "Clone/zoom/lock a map at a registered cartography table (filled map + empty map/glass pane/compass; slots 0-35)", [&bot](const Args& args) {
+        auto& process = bot.baritone().cartography();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Cartography in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Cartography complete" : "Cartography idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 4) throw CommandError("Usage: #cartography <station> <inputSlot> <additionalSlot> [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the cartography table with #storage add first");
+        const int inputSlot = parseInt(args[1], "input slot"), additionalSlot = parseInt(args[2], "additional slot");
+        const int repeats = args.size() == 4 ? parseInt(args[3], "repeats") : 1;
+        bot.cancelAll();
+        try { process.start(found->second, inputSlot, additionalSlot, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Cartography {}x at {} (map slot {}, additional slot {})", repeats, args[0], inputSlot, additionalSlot));
+    }});
     manager.add({{"brew"}, "brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]|status", "Brew potions at a registered brewing stand (blaze powder + ingredient + water bottles; slots 0-35)", [&bot](const Args& args) {
         auto& process = bot.baritone().brew();
         if (args.size() == 1 && args[0] == "status") {

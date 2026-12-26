@@ -1497,6 +1497,14 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      chat::info("Station dump written to log.txt");
                  }});
 
+    manager.add({{"seltest"}, "seltest <name> <index>", "Dev: trial a screen-controller selection (slots 57+53)",
+                 [](const Args& args) {
+                     if (args.size() != 2) throw CommandError("Usage: #seltest <name> <index>");
+                     auto& player = requirePlayer();
+                     const bool ok = sdk::screenSelectTrial(player, args[0], parseInt(args[1], "index"));
+                     chat::info(ok ? "Selection trial sent; run #stationdump to inspect previews" : "Selection trial not sent (no matching screen controller)");
+                 }});
+
     manager.add({{"quiet"}, "quiet <on|off>", "Dev: hide bot messages in chat (they remain in log.txt)",
                  [](const Args& args) {
                      bool on = args.empty() || args[0] == "on";

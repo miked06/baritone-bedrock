@@ -832,7 +832,72 @@ void stationDump(LocalPlayer& player, const std::string& tag) {
                 logger::info("{} model {} vt+0x{:X} entries{}", pfx, model, mvt - base, entries);
             }
         }
+        // Preview probe: ItemStackBase candidates embedded in the controller.
+        for (const int off : {0xF0, 0x100, 0x110, 0x1A8}) {
+            const auto* cand = reinterpret_cast<const ItemStack*>(static_cast<const uint8_t*>(pointer) + off);
+            if (!mem::isReadable(cand, 0xA0) || cand->empty()) continue;
+            logger::info("{} previewcand +0x{:X} name={} count={} damage={}", pfx, off,
+                         cand->item() ? cand->item()->name() : std::string{"<null>"}, cand->count(), cand->damage());
+        }
     }
+    // Top screen controller via the scene stack (same walk as loomDump).
+    {
+        auto* client = ClientInstance::get();
+        auto* stack = client ? mem::member<void*>(client, offsets::ClientInstance_sceneStack) : nullptr;
+        if (mem::isReadable(stack, 0x30)) {
+            const auto begin = mem::member<uintptr_t>(stack, 0x20);
+            const auto end = mem::member<uintptr_t>(stack, 0x28);
+            if (begin && end > begin && (end - begin) % 32 == 0 && end - begin <= 32 * 32 &&
+                mem::isReadable(reinterpret_cast<const void*>(begin), end - begin)) {
+                const auto* entry = reinterpret_cast<const void*>(end - 32);
+                auto* scene = mem::member<void*>(entry, 8);
+                auto* view = mem::isReadable(scene, 0x48) ? mem::member<void*>(scene, 0x40) : nullptr;
+                auto* sctrl = mem::isReadable(view, 0x48) ? mem::member<void*>(view, 0x40) : nullptr;
+                logger::info("{} topscreen sctrl={}", pfx, sctrl);
+                if (sctrl && mem::isReadable(sctrl, 8)) {
+                    const auto vt = reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(sctrl));
+                    if (vt >= base && vt < base + 0x12000000 && mem::isReadable(sctrl, 8)) {
+                        std::string entries;
+                        const auto* stable = mem::vtable(sctrl);
+                        if (mem::isReadable(stable, 64 * 8))
+                            for (int i = 0; i < 64; ++i) {
+                                const auto fn = reinterpret_cast<uintptr_t>(stable[i]);
+                                entries += std::format(" {}:{:+x}", i, static_cast<int64_t>(fn - base));
+                            }
+                        logger::info("{} sctrl vt+0x{:X} entries{}", pfx, vt - base, entries);
+                    }
+                }
+            }
+        }
+    }
+}
+
+bool screenSelectTrial(LocalPlayer& player, const std::string& name, int index) {
+    (void)player;
+    auto* client = ClientInstance::get();
+    auto* stack = client ? mem::member<void*>(client, offsets::ClientInstance_sceneStack) : nullptr;
+    if (!mem::isReadable(stack, 0x30)) return false;
+    const auto begin = mem::member<uintptr_t>(stack, 0x20);
+    const auto end = mem::member<uintptr_t>(stack, 0x28);
+    if (!begin || end <= begin || (end - begin) % 32 != 0 || end - begin > 32 * 32 ||
+        !mem::isReadable(reinterpret_cast<const void*>(begin), end - begin))
+        return false;
+    const auto* entry = reinterpret_cast<const void*>(end - 32);
+    auto* scene = mem::member<void*>(entry, 8);
+    auto* view = mem::isReadable(scene, 0x48) ? mem::member<void*>(scene, 0x40) : nullptr;
+    auto* sctrl = mem::isReadable(view, 0x48) ? mem::member<void*>(view, 0x40) : nullptr;
+    if (!sctrl || !mem::isReadable(sctrl, 8)) return false;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const auto vt = reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(sctrl));
+    if (vt < base || vt >= base + 0x12000000) return false;
+    const auto slot57 = reinterpret_cast<uintptr_t>(mem::vtable(sctrl)[57]) - base;
+    const auto slot53 = reinterpret_cast<uintptr_t>(mem::vtable(sctrl)[53]) - base;
+    logger::info("seltest sctrl vt+0x{:X} slot57 +0x{:X} slot53 +0x{:X} name={} index={}", vt - base, slot57, slot53, name, index);
+    if (slot57 != 0x169D0F0) return false;
+    if (slot53 != 0x169B3A0 && slot53 != 0x1543380) return false;
+    mem::callVirtual<void, const std::string&, int>(sctrl, 57, name, index);
+    mem::callVirtual<void, const std::string&, int>(sctrl, 53, name, index);
+    return true;
 }
 
 // Built-in pattern selection still needs the controller model layout mapped.
@@ -885,6 +950,64 @@ std::vector<int> smithTake(LocalPlayer& player, const std::string& dstCollection
     CaptureScope scope(ids);
     const bool handled = mem::callVirtual<bool, const Slot&, const Slot&>(control, 10, dst, src);
     logger::debug("smithTake: handleTakeAll -> {} captured {}", handled, ids.size());
+    return ids;
+}
+
+namespace {
+// Cartography controller (vtable 0x105F5130 on 26.71), vt11 handlePlaceAll
+// override at 0x7E1A320, vt10 handleTakeAll at 0x7E1A2D0.
+void* cartographyControllerPtr(LocalPlayer& player) {
+    auto* manager = player.containerManager();
+    if (!manager || !mem::isReadable(manager, 0x108)) return nullptr;
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return nullptr;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (!mem::isReadable(pointer, 0x200)) continue;
+        if (reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) != base + 0x105F5130) continue;
+        if (reinterpret_cast<uintptr_t>(mem::vtable(pointer)[11]) != base + 0x7E1A320) return nullptr;
+        return const_cast<void*>(pointer);
+    }
+    return nullptr;
+}
+}  // namespace
+
+std::vector<int> cartoTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                 const std::string& dstCollection, int dstIndex, int count) {
+    std::vector<int> ids;
+    if (captured || count < 1) return ids;
+    auto* control = cartographyControllerPtr(player);
+    logger::debug("cartoTapDeposit: control {} src {}:{} dst {}:{}", control, srcCollection, srcIndex, dstCollection, dstIndex);
+    if (!control) return ids;
+    Slot source{srcCollection, srcIndex};
+    Slot dst{dstCollection, dstIndex};
+    struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
+    SelectedSlotInfo selected{&source, count, 0};
+    CaptureScope scope(ids);
+    const bool handled = mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    logger::debug("cartoTapDeposit: handlePlaceAll -> {} captured {}", handled, ids.size());
+    return ids;
+}
+
+const ItemStack* cartographyPreviewStack(LocalPlayer& player) {
+    auto* control = cartographyControllerPtr(player);
+    if (!control || !mem::isReadable(static_cast<const uint8_t*>(control) + 0x1A8, 0xA0)) return nullptr;
+    return reinterpret_cast<const ItemStack*>(static_cast<const uint8_t*>(control) + 0x1A8);
+}
+
+std::vector<int> cartographyTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex) {
+    std::vector<int> ids;
+    if (captured) return ids;
+    auto* control = cartographyControllerPtr(player);
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    logger::debug("cartographyTake: control {} dst {}:{}", control, dstCollection, dstIndex);
+    if (!control) return ids;
+    if (reinterpret_cast<uintptr_t>(mem::vtable(control)[10]) != base + 0x7E1A2D0) return ids;
+    Slot dst{dstCollection, dstIndex};
+    Slot src{"cartography_result_items", 0};
+    CaptureScope scope(ids);
+    const bool handled = mem::callVirtual<bool, const Slot&, const Slot&>(control, 10, dst, src);
+    logger::debug("cartographyTake: handleTakeAll -> {} captured {}", handled, ids.size());
     return ids;
 }
 

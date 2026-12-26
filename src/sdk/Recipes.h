@@ -80,6 +80,9 @@ void loomDump(LocalPlayer& player, const std::string& tag);
 // Dev: log every controller in the container-manager callback map (vtable
 // offsets) plus the open container views, for mapping new stations.
 void stationDump(LocalPlayer& player, const std::string& tag);
+// Dev: trial a screen-controller selection (slots 57+53) with a raw
+// (name, index) pair on the top screen, for mapping loom/cartography picks.
+bool screenSelectTrial(LocalPlayer& player, const std::string& name, int index);
 // Smithing/loom result preview: an ItemStackBase embedded in the controller
 // (smithing +0xF0, loom +0x110; returned by getTakeableItemStackBase slot 8
 // for the result collection). The result container model itself stays empty.
@@ -99,6 +102,12 @@ std::vector<int> brewTapDeposit(LocalPlayer& player, const std::string& srcColle
 // through handleTakeAll (slot 10).
 const ItemStack* stonecutterPreviewStack(LocalPlayer& player);
 std::vector<int> stonecutterTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex);
+// Cartography table: tap deposits (controller vtable 0x105F5130, vt11
+// 0x7E1A320), result preview at controller+0x1A8, native take via vt10.
+std::vector<int> cartoTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                 const std::string& dstCollection, int dstIndex, int count);
+const ItemStack* cartographyPreviewStack(LocalPlayer& player);
+std::vector<int> cartographyTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex);
 
 // RAII guard used by the recalculateOptions detour: flips both guards for
 // the guarded call and restores them afterwards. Inert when the model chain

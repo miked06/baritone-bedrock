@@ -44,6 +44,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
       stonecut_(*this),
       loom_(*this),
       brew_(*this),
+      cartography_(*this),
       mending_(*this),
       fishing_(*this),
       cure_(*this),
@@ -84,6 +85,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
     control_.registerProcess(&stonecut_);
     control_.registerProcess(&loom_);
     control_.registerProcess(&brew_);
+    control_.registerProcess(&cartography_);
     control_.registerProcess(&mending_);
     control_.registerProcess(&fishing_);
     control_.registerProcess(&cure_);

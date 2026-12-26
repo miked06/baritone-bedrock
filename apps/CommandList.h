@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 139> panelCommands{{
+inline constexpr std::array<PanelCommand, 141> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -25,6 +25,7 @@ inline constexpr std::array<PanelCommand, 139> panelCommands{{
     {"brew", "brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]|status", "Brew potions at a registered brewing stand (blaze powder + ingredient + water bottles; slots 0-35)"},
     {"build", "build [name] [x y z]", "Build a file from the schematics folder (.mcstructure, .schem, .litematic; no arguments: list files)"},
     {"calc", "calc <x> [y] <z> | clear", "Preview a path and its required block actions without moving"},
+    {"cartography", "cartography <station> <inputSlot> <additionalSlot> [repeats]|status", "Clone/zoom/lock a map at a registered cartography table (filled map + empty map/glass pane/compass; slots 0-35)"},
     {"click", "click [cancel|here]", "Choose a goal or drag a selection using the crosshair and mouse buttons"},
     {"come", "come", "Come to the camera position (the player)"},
     {"complete", "complete [command or setting prefix...]", "Suggest commands, settings and arguments"},
@@ -114,6 +115,7 @@ inline constexpr std::array<PanelCommand, 139> panelCommands{{
     {"schematic", "schematic <list|load <file> [x y z]|info|move <x y z|here>|rotate <degrees>|mirror <none|x|z>|layer <all|y|yMin yMax>|preview <on|off>|materials [page]|verify|survey [full]|issues [missing|wrong|extra|unknown] [page]|build|clear>", "Load and preview a schematic, adjust its placement, then build it"},
     {"schematica", "schematica [file [x y z]|action]", "Preview a file, or build the currently loaded Bedrock schematic"},
     {"sel", "sel <pos1|pos2 [x y z] | clear | undo | set|walls|shell|sphere|hsphere <block> | cylinder|hcylinder <block> [axis] | ", "cleararea | replace <from...> <to> | copy|paste [x y z] | expand|contract|shift [a|newest|oldest] <dir> <n>>"},
+    {"seltest", "seltest <name> <index>", "Dev: trial a screen-controller selection (slots 57+53)"},
     {"set", "set [list|modified [filter] [page]] | set <name> [value] | set toggle <name> | set reset <name|all> | set save|load [file]", "Show or change a setting (same names as Baritone)"},
     {"sethome", "sethome", "Save your current position as home"},
     {"shieldassist", "shieldassist on|off|status", "Raise the offhand shield against nearby melee threats and incoming projectiles (the shield must be in the offhand; moving it back overrides until the threat clears); same as #set shieldAssist"},

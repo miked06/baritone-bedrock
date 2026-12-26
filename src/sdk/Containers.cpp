@@ -128,6 +128,10 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     // 11 uses slot 4; ingredient/bottles offsets measured the same way).
     else if (result.name[0]==11) result.slot+=4;
     else if (result.name[0]==10) result.slot+=1;  // brewing bottles: model slot i -> receipt slot i+1
+    // Cartography shared-UI numbering (input receipt measured live: network
+    // 55 uses slot 12; additional/result measured the same way).
+    else if (result.name[0]==55) result.slot+=12;
+    else if (result.name[0]==56) result.slot+=13;
     return result;
 }
 const ItemStack* containerItem(LocalPlayer& player, const ContainerSlotRef& ref) {

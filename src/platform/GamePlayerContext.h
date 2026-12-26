@@ -113,6 +113,9 @@ public:
     bool tapBrewDeposit(int inventorySlot, const std::string& dstCollection, int dstIndex) override;
     baritone::HotbarStack stonecutterPreview() override;
     bool stonecutterTake(int inventorySlot) override;
+    bool tapCartoDeposit(int inventorySlot, const std::string& dstCollection) override;
+    baritone::HotbarStack cartographyPreview() override;
+    bool cartographyTake(int inventorySlot) override;
     bool moveToOffhand(int inventorySlot) override;
     bool selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) override;
     bool tapTradeDeposit(int inventorySlot, const std::string& dstCollection, int count) override;
