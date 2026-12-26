@@ -160,6 +160,8 @@ public:
     virtual HotbarStack loomPreview() { return {}; }
     virtual bool loomTake(int /*inventorySlot*/) { return false; }
     virtual bool tapBrewDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*dstIndex*/) { return false; }
+    virtual HotbarStack stonecutterPreview() { return {}; }
+    virtual bool stonecutterTake(int /*inventorySlot*/) { return false; }
     // Moves one item from an inventory slot into the offhand (opens the
     // inventory screen if needed, sends a tracked transfer, closes it).
     // Call repeatedly; true while in progress or done, false on failure.

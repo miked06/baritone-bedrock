@@ -94,6 +94,11 @@ std::vector<int> loomTake(LocalPlayer& player, const std::string& dstCollection,
 // vtable 0x105F5010 on 26.71, vt11 = base 0x65C6200).
 std::vector<int> brewTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
                                 const std::string& dstCollection, int dstIndex, int count);
+// Stonecutter result preview (ItemStackBase at controller+0x100, returned by
+// getTakeableItemStackBase slot 8 for the result collection) and native take
+// through handleTakeAll (slot 10).
+const ItemStack* stonecutterPreviewStack(LocalPlayer& player);
+std::vector<int> stonecutterTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex);
 
 // RAII guard used by the recalculateOptions detour: flips both guards for
 // the guarded call and restores them afterwards. Inert when the model chain

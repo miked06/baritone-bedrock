@@ -738,6 +738,18 @@ bool GamePlayerContext::tapStonecutterDeposit(int inventorySlot, const std::stri
 bool GamePlayerContext::selectStonecutterRecipe(const std::string& outputItem) {
     return player_ && sdk::selectStonecutterRecipe(*player_, outputItem);
 }
+baritone::HotbarStack GamePlayerContext::stonecutterPreview() {
+    if (!player_ || !ownedContainerReady()) return {};
+    return describe(sdk::stonecutterPreviewStack(*player_), true);
+}
+bool GamePlayerContext::stonecutterTake(int inventorySlot) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    if (!hotbar(inventorySlot).empty()) return false;
+    const auto ids = sdk::stonecutterTake(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                          inventorySlot < 9 ? inventorySlot : inventorySlot - 9);
+    return !ids.empty();
+}
 bool GamePlayerContext::tapLoomDeposit(int inventorySlot, const std::string& dstCollection) {
     if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
         return false;

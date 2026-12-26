@@ -140,10 +140,11 @@ std::optional<PathingCommand> StonecutterProcess::onTick(bool failed, bool safe)
         return pause;
     }
     if (phase_ == Phase::Select) {
-        // Select the requested output recipe (the result preview must match).
-        auto result = slotFor(1);
-        if (result && !result->stack.empty() && result->stack.name == outputItem_) {
-            expectedOutput_ = result->stack;
+        // Select the requested output recipe; the result preview lives in the
+        // controller (getTakeableItemStackBase fallback at controller+0x100).
+        const HotbarStack preview = p.stonecutterPreview();
+        if (!preview.empty() && preview.name == outputItem_) {
+            expectedOutput_ = preview;
             next(Phase::Take);
             return pause;
         }
@@ -156,29 +157,27 @@ std::optional<PathingCommand> StonecutterProcess::onTick(bool failed, bool safe)
     }
     if (phase_ == Phase::Take) {
         if (!takeSent_) {
-            auto result = slotFor(1);
-            if (!result || result->stack.empty()) {
+            const HotbarStack preview = p.stonecutterPreview();
+            if (preview.empty()) {
                 if (phaseTicks_ > 120) return fail("Stonecutter result disappeared before it could be taken");
                 return pause;
             }
-            if (result->stack.name != outputItem_) return fail("Stonecutter result changed before taking");
+            if (preview.name != outputItem_) return fail("Stonecutter result changed before taking");
             int dest = -1;
             for (int i = 0; i < 36 && dest < 0; ++i)
                 if (p.hotbar(i).empty()) dest = i;
             if (dest < 0) return fail("No free inventory slot for the stonecutter result");
-            if (!p.transferContainerItem(*result, {"player", dest, true, {}}, result->stack.count))
+            if (!p.stonecutterTake(dest))
                 return fail("Could not submit the stonecutter result take");
             takeSent_ = true;
             takeSlot_ = dest;
-            expectedOutput_ = result->stack;
+            expectedOutput_ = preview;
             return pause;
         }
-        if (p.transferState() == TransferState::Rejected) return fail(p.transferError());
-        if (phaseTicks_ > 180) return fail("Stonecutter result take was not confirmed");
-        if (p.inventoryMovePending()) return pause;
-        auto after = slotFor(1);
+        if (phaseTicks_ > 200) return fail("Stonecutter result take was not confirmed");
         const HotbarStack landed = p.hotbar(takeSlot_);
-        if (!after || !after->stack.empty() || landed.name != outputItem_) return pause;
+        if (landed.name != outputItem_ || landed.count != expectedOutput_.count) return pause;
+        if (!p.stonecutterPreview().empty()) return pause;
         ++done_;
         takeSent_ = false;
         takeSlot_ = -1;

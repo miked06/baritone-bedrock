@@ -610,15 +610,50 @@ std::vector<int> stonecutterTapDeposit(LocalPlayer& player, const std::string& s
     return ids;
 }
 
-// The stonecutter recipe list lives on the controller model; selecting a
-// recipe is done by clicking its entry through the generic selection path
-// when available. Until the model layout is mapped, this reports false and
-// the process relies on the result preview already matching (single-recipe
-// inputs show their first option by default is NOT assumed).
+// Recipe selection goes through the model vtable slot 11 (measured live:
+// model vtable 0x105F8FA0, slot 11 at 0x7EB3D40 stores the index at
+// model+0x1A0 when called with (index, true)). The recipe list order is not
+// mapped yet, so successive calls trial indices 0..80 in order (the process
+// polls the result preview between calls and stops when it matches).
 bool selectStonecutterRecipe(LocalPlayer& player, const std::string& outputItem) {
-    (void)player;
-    (void)outputItem;
-    return false;
+    auto* control = stonecutterController(player);
+    if (!control) return false;
+    const auto* model = mem::member<const void*>(control, 0xB8);
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (!mem::isReadable(model, 8)) return false;
+    if (reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(model)) != base + 0x105F8FA0) return false;
+    if (reinterpret_cast<uintptr_t>(mem::vtable(model)[11]) != base + 0x7EB3D40) return false;
+    static std::string lastOutput;
+    static int nextIndex = 0;
+    if (outputItem != lastOutput) {
+        lastOutput = outputItem;
+        nextIndex = 0;
+    }
+    const int index = nextIndex;
+    nextIndex = nextIndex >= 80 ? 0 : nextIndex + 1;
+    mem::callVirtual<void, int, bool>(const_cast<void*>(model), 11, index, true);
+    logger::debug("stonecutter select trial index {} for {}", index, outputItem);
+    return true;
+}
+
+const ItemStack* stonecutterPreviewStack(LocalPlayer& player) {
+    auto* control = stonecutterController(player);
+    if (!control || !mem::isReadable(static_cast<const uint8_t*>(control) + 0x100, 0xA0)) return nullptr;
+    return reinterpret_cast<const ItemStack*>(static_cast<const uint8_t*>(control) + 0x100);
+}
+
+std::vector<int> stonecutterTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex) {
+    std::vector<int> ids;
+    if (captured) return ids;
+    auto* control = stonecutterController(player);
+    logger::debug("stonecutterTake: control {} dst {}:{}", control, dstCollection, dstIndex);
+    if (!control) return ids;
+    Slot dst{dstCollection, dstIndex};
+    Slot src{"stonecutter_result_items", 0};
+    CaptureScope scope(ids);
+    const bool handled = mem::callVirtual<bool, const Slot&, const Slot&>(control, 10, dst, src);
+    logger::debug("stonecutterTake: handleTakeAll -> {} captured {}", handled, ids.size());
+    return ids;
 }
 
 // Loom controller: identified live by dumping the manager callback map
@@ -783,6 +818,20 @@ void stationDump(LocalPlayer& player, const std::string& tag) {
                      reinterpret_cast<uintptr_t>(mem::vtable(pointer)[11]) - base,
                      reinterpret_cast<uintptr_t>(mem::vtable(pointer)[15]) - base,
                      reinterpret_cast<uintptr_t>(mem::vtable(pointer)[30]) - base);
+        const auto* model = mem::member<const void*>(pointer, 0xB8);
+        if (mem::isReadable(model, 8)) {
+            const auto mvt = reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(model));
+            if (mvt >= base && mvt < base + 0x12000000 && mem::isReadable(model, 8)) {
+                std::string entries;
+                const auto* mtable = mem::vtable(model);
+                if (mem::isReadable(mtable, 24 * 8))
+                    for (int i = 0; i < 24; ++i) {
+                        const auto fn = reinterpret_cast<uintptr_t>(mtable[i]);
+                        entries += std::format(" {}:{:+x}", i, static_cast<int64_t>(fn - base));
+                    }
+                logger::info("{} model {} vt+0x{:X} entries{}", pfx, model, mvt - base, entries);
+            }
+        }
     }
 }
 
