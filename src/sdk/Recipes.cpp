@@ -890,11 +890,14 @@ bool screenSelectTrial(LocalPlayer& player, const std::string& name, int index) 
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     const auto vt = reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(sctrl));
     if (vt < base || vt >= base + 0x12000000) return false;
-    const auto slot57 = reinterpret_cast<uintptr_t>(mem::vtable(sctrl)[57]) - base;
-    const auto slot53 = reinterpret_cast<uintptr_t>(mem::vtable(sctrl)[53]) - base;
+    const auto* stable = mem::vtable(sctrl);
+    if (!mem::isReadable(stable, 64 * 8) || !mem::isReadable(sctrl, 0x1400)) return false;
+    const auto slot57 = reinterpret_cast<uintptr_t>(stable[57]) - base;
+    const auto slot53 = reinterpret_cast<uintptr_t>(stable[53]) - base;
     logger::info("seltest sctrl vt+0x{:X} slot57 +0x{:X} slot53 +0x{:X} name={} index={}", vt - base, slot57, slot53, name, index);
-    if (slot57 != 0x169D0F0) return false;
-    if (slot53 != 0x169B3A0 && slot53 != 0x1543380) return false;
+    // Only the loom/cartography screen controllers are known-safe here; the
+    // smithing screen controller faults inside slot57/53 with guessed names.
+    if (vt - base != 0x1035DA10 && vt - base != 0x10364090) return false;
     mem::callVirtual<void, const std::string&, int>(sctrl, 57, name, index);
     mem::callVirtual<void, const std::string&, int>(sctrl, 53, name, index);
     return true;
