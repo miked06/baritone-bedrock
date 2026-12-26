@@ -106,6 +106,11 @@ public:
     bool selectStonecutterRecipe(const std::string& outputItem) override;
     bool tapLoomDeposit(int inventorySlot, const std::string& dstCollection) override;
     bool selectLoomPattern(int patternId) override;
+    baritone::HotbarStack smithPreview() override;
+    bool smithTake(int inventorySlot) override;
+    baritone::HotbarStack loomPreview() override;
+    bool loomTake(int inventorySlot) override;
+    bool tapBrewDeposit(int inventorySlot, const std::string& dstCollection, int dstIndex) override;
     bool moveToOffhand(int inventorySlot) override;
     bool selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) override;
     bool tapTradeDeposit(int inventorySlot, const std::string& dstCollection, int count) override;

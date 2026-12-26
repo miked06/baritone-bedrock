@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 137> panelCommands{{
+inline constexpr std::array<PanelCommand, 139> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -22,6 +22,7 @@ inline constexpr std::array<PanelCommand, 137> panelCommands{{
     {"blacklist", "blacklist", "#goto <block>: blacklist the nearest matching block"},
     {"break", "break <dx> <dy> <dz>", "Dev: break a block (relative to feet)"},
     {"breed", "breed <species> <babies> [radius] [name:<text>]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory; name: restricts to animals with that custom name"},
+    {"brew", "brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]|status", "Brew potions at a registered brewing stand (blaze powder + ingredient + water bottles; slots 0-35)"},
     {"build", "build [name] [x y z]", "Build a file from the schematics folder (.mcstructure, .schem, .litematic; no arguments: list files)"},
     {"calc", "calc <x> [y] <z> | clear", "Preview a path and its required block actions without moving"},
     {"click", "click [cancel|here]", "Choose a goal or drag a selection using the crosshair and mouse buttons"},
@@ -120,6 +121,7 @@ inline constexpr std::array<PanelCommand, 137> panelCommands{{
     {"slot", "slot <0-8>", "Dev: select a hotbar slot"},
     {"smelt", "smelt station input output count fuel fuelCount", "Load an empty registered furnace, wait for a one-to-one recipe and collect the output"},
     {"smith", "smith <station> <inputSlot> <materialSlot> [templateSlot] [repeats]|status", "Upgrade or trim an item at a registered smithing table (slots 0-35; template optional; repeats 1-64)"},
+    {"stationdump", "stationdump [tag]", "Dev: log open-container controllers and views"},
     {"stonecut", "stonecut <station> <inputSlot> <outputItem> [repeats]|status", "Cut stone-family blocks at a registered stonecutter (input slot 0-35)"},
     {"stop", "stop", "Stop all bot activity"},
     {"storage", "storage <add|remove|list|open|inspect|scan|find|sort|withdraw|deposit>", "Register containers, transfer supplies and return to the interrupted task"},

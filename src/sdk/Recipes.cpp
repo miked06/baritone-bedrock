@@ -1,4 +1,5 @@
 #include "sdk/Recipes.h"
+#include "sdk/Containers.h"
 
 #include "core/GameVersion.h"
 #include "memory/Signatures.h"
@@ -703,6 +704,44 @@ void loomDump(LocalPlayer& player, const std::string& tag) {
         for (int i = 0; i < 16; ++i) hex += std::format(" {:02x}", bytes[off + i]);
         logger::info("{} model+0x{:03X}:{}", pfx, off, hex);
     }
+    // Screen controller via the scene stack (layout: vector +0x20, stride 32,
+    // scene at +8, view at +0x40, controller at +0x40); find which screen
+    // object references the loom controller.
+    {
+        auto* client = ClientInstance::get();
+        auto* stack = client ? mem::member<void*>(client, offsets::ClientInstance_sceneStack) : nullptr;
+        if (mem::isReadable(stack, 0x30)) {
+            const auto begin = mem::member<uintptr_t>(stack, 0x20);
+            const auto end = mem::member<uintptr_t>(stack, 0x28);
+            if (begin && end > begin && (end - begin) % 32 == 0 && end - begin <= 32 * 32 &&
+                mem::isReadable(reinterpret_cast<const void*>(begin), end - begin)) {
+                for (auto element = end; element != begin;) {
+                    element -= 32;
+                    const auto* entry = reinterpret_cast<const void*>(element);
+                    auto* scene = mem::member<void*>(entry, 8);
+                    auto* view = mem::isReadable(scene, 0x48) ? mem::member<void*>(scene, 0x40) : nullptr;
+                    auto* sctrl = mem::isReadable(view, 0x48) ? mem::member<void*>(view, 0x40) : nullptr;
+                    logger::info("{} screen entry={} scene={} view={} sctrl={}", pfx, entry, scene, view, sctrl);
+                    const void* objs[] = {scene, view, sctrl};
+                    const char* names[] = {"scene", "view", "sctrl"};
+                    for (int oi = 0; oi < 3; ++oi) {
+                        const auto* obj = objs[oi];
+                        if (!obj || !mem::isReadable(obj, 8)) continue;
+                        const auto vt = reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(obj));
+                        if (vt >= base && vt < base + 0x12000000)
+                            logger::info("{} {} vt+0x{:X} entries{}", pfx, names[oi], vt - base, vtText(obj, 64));
+                        if (mem::isReadable(obj, 0x1400)) {
+                            const auto* q = static_cast<const uint8_t*>(obj);
+                            for (int off = 0; off < 0x1400; off += 8)
+                                if (mem::member<void*>(obj, off) == control)
+                                    logger::info("{} {} references loom control at +0x{:X}", pfx, names[oi], off);
+                            (void)q;
+                        }
+                    }
+                }
+            }
+        }
+    }
     // Preview ItemStackBase embedded at controller+0x110 (getTakeableItemStackBase fallback).
     const auto* preview = reinterpret_cast<const ItemStack*>(static_cast<const uint8_t*>(control) + 0x110);
     if (mem::isReadable(preview, 0xA0)) {
@@ -718,11 +757,131 @@ void loomDump(LocalPlayer& player, const std::string& tag) {
     }
 }
 
+void stationDump(LocalPlayer& player, const std::string& tag) {
+    const std::string pfx = "stationdump" + (tag.empty() ? std::string{} : "<" + tag + ">");
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    for (const auto& view : openContainerViews(player))
+        logger::info("{} view {} network {} slots {}", pfx, view.name, view.networkName, view.size);
+    auto* manager = player.containerManager();
+    if (!manager || !mem::isReadable(manager, 0x108)) {
+        logger::info("{} no container manager", pfx);
+        return;
+    }
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) {
+        logger::info("{} callbacks too large", pfx);
+        return;
+    }
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (!mem::isReadable(pointer, 0x200)) continue;
+        const auto vt = reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer));
+        if (vt < base || vt >= base + 0x12000000) continue;
+        logger::info("{} controller {} vt +0x{:X} vt8 +0x{:X} vt10 +0x{:X} vt11 +0x{:X} vt15 +0x{:X} vt30 +0x{:X}",
+                     pfx, pointer, vt - base,
+                     reinterpret_cast<uintptr_t>(mem::vtable(pointer)[8]) - base,
+                     reinterpret_cast<uintptr_t>(mem::vtable(pointer)[10]) - base,
+                     reinterpret_cast<uintptr_t>(mem::vtable(pointer)[11]) - base,
+                     reinterpret_cast<uintptr_t>(mem::vtable(pointer)[15]) - base,
+                     reinterpret_cast<uintptr_t>(mem::vtable(pointer)[30]) - base);
+    }
+}
+
 // Built-in pattern selection still needs the controller model layout mapped.
 bool selectLoomPattern(LocalPlayer& player, int patternId) {
     (void)player;
     (void)patternId;
     return false;
+}
+
+namespace {
+// Smithing controller (vtable 0x105F7FC0 on 26.71), same callback-map search
+// as smithingTapDeposit.
+void* smithingControllerPtr(LocalPlayer& player) {
+    auto* manager = player.containerManager();
+    if (!manager || !mem::isReadable(manager, 0x108)) return nullptr;
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return nullptr;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (!mem::isReadable(pointer, 0x200)) continue;
+        if (reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) != base + 0x105F7FC0) continue;
+        // vt10 handleTakeAll (smithing override at 0x7E94340 on 26.71).
+        if (reinterpret_cast<uintptr_t>(mem::vtable(pointer)[10]) != base + 0x7E94340) return nullptr;
+        return const_cast<void*>(pointer);
+    }
+    return nullptr;
+}
+}  // namespace
+
+const ItemStack* smithPreviewStack(LocalPlayer& player) {
+    auto* control = smithingControllerPtr(player);
+    if (!control || !mem::isReadable(static_cast<const uint8_t*>(control) + 0xF0, 0xA0)) return nullptr;
+    return reinterpret_cast<const ItemStack*>(static_cast<const uint8_t*>(control) + 0xF0);
+}
+
+const ItemStack* loomPreviewStack(LocalPlayer& player) {
+    auto* control = loomController(player);
+    if (!control || !mem::isReadable(static_cast<const uint8_t*>(control) + 0x110, 0xA0)) return nullptr;
+    return reinterpret_cast<const ItemStack*>(static_cast<const uint8_t*>(control) + 0x110);
+}
+
+std::vector<int> smithTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex) {
+    std::vector<int> ids;
+    if (captured) return ids;
+    auto* control = smithingControllerPtr(player);
+    logger::debug("smithTake: control {} dst {}:{}", control, dstCollection, dstIndex);
+    if (!control) return ids;
+    Slot dst{dstCollection, dstIndex};
+    Slot src{"smithing_table_result_items", 0};
+    CaptureScope scope(ids);
+    const bool handled = mem::callVirtual<bool, const Slot&, const Slot&>(control, 10, dst, src);
+    logger::debug("smithTake: handleTakeAll -> {} captured {}", handled, ids.size());
+    return ids;
+}
+
+std::vector<int> brewTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                const std::string& dstCollection, int dstIndex, int count) {
+    std::vector<int> ids;
+    if (captured || count < 1) return ids;
+    auto* manager = player.containerManager();
+    if (!manager || !mem::isReadable(manager, 0x108)) return ids;
+    // BrewingStandContainerManagerController (vtable 0x105F5010 on 26.71,
+    // measured live in the callback map): vt11 is the base handlePlaceAll.
+    const auto* callbacks = reinterpret_cast<const Controllers*>(static_cast<const uint8_t*>(manager) + 0x60);
+    if (callbacks->size() > 32) return ids;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    void* control = nullptr;
+    for (const auto& [pointer, callback] : *callbacks) {
+        if (!mem::isReadable(pointer, 0x200)) continue;
+        if (reinterpret_cast<uintptr_t>(*reinterpret_cast<void* const*>(pointer)) != base + 0x105F5010) continue;
+        if (reinterpret_cast<uintptr_t>(mem::vtable(pointer)[11]) != base + 0x65C6200) return ids;
+        control = const_cast<void*>(pointer);
+        break;
+    }
+    logger::debug("brewTapDeposit: control {} src {}:{} dst {}:{}", control, srcCollection, srcIndex, dstCollection, dstIndex);
+    if (!control) return ids;
+    Slot source{srcCollection, srcIndex};
+    Slot dst{dstCollection, dstIndex};
+    struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
+    SelectedSlotInfo selected{&source, count, 0};
+    CaptureScope scope(ids);
+    const bool handled = mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    logger::debug("brewTapDeposit: handlePlaceAll -> {} captured {}", handled, ids.size());
+    return ids;
+}
+
+std::vector<int> loomTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex) {
+    std::vector<int> ids;
+    if (captured) return ids;
+    auto* control = loomController(player);
+    logger::debug("loomTake: control {} dst {}:{}", control, dstCollection, dstIndex);
+    if (!control) return ids;
+    Slot dst{dstCollection, dstIndex};
+    Slot src{"loom_result_items", 0};
+    CaptureScope scope(ids);
+    const bool handled = mem::callVirtual<bool, const Slot&, const Slot&>(control, 10, dst, src);
+    logger::debug("loomTake: handleTakeAll -> {} captured {}", handled, ids.size());
+    return ids;
 }
 
 std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
@@ -744,7 +903,6 @@ std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcC
         control = const_cast<void*>(pointer);
         break;
     }
-    if (!control) return ids;
     if (!control) return ids;
     Slot source{srcCollection, srcIndex};
     Slot dst{dstCollection, dstIndex};

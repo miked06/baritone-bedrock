@@ -77,6 +77,23 @@ std::vector<int> loomTapDeposit(LocalPlayer& player, const std::string& srcColle
 bool selectLoomPattern(LocalPlayer& player, int patternId);
 // Dev: log the loom controller/model layout (pattern-selection mapping).
 void loomDump(LocalPlayer& player, const std::string& tag);
+// Dev: log every controller in the container-manager callback map (vtable
+// offsets) plus the open container views, for mapping new stations.
+void stationDump(LocalPlayer& player, const std::string& tag);
+// Smithing/loom result preview: an ItemStackBase embedded in the controller
+// (smithing +0xF0, loom +0x110; returned by getTakeableItemStackBase slot 8
+// for the result collection). The result container model itself stays empty.
+const ItemStack* smithPreviewStack(LocalPlayer& player);
+const ItemStack* loomPreviewStack(LocalPlayer& player);
+// Native take through the controller's handleTakeAll (vtable slot 10): the
+// loom/smithing helper intercepts the result slot and builds the craft
+// request (CraftLoom / smithing upgrade) instead of a raw transfer.
+std::vector<int> smithTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex);
+std::vector<int> loomTake(LocalPlayer& player, const std::string& dstCollection, int dstIndex);
+// Brewing stand tap deposits through the base handlePlaceAll (controller
+// vtable 0x105F5010 on 26.71, vt11 = base 0x65C6200).
+std::vector<int> brewTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
+                                const std::string& dstCollection, int dstIndex, int count);
 
 // RAII guard used by the recalculateOptions detour: flips both guards for
 // the guarded call and restores them afterwards. Inert when the model chain

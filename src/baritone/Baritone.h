@@ -36,6 +36,7 @@
 #include "baritone/process/SmithProcess.h"
 #include "baritone/process/StonecutterProcess.h"
 #include "baritone/process/LoomProcess.h"
+#include "baritone/process/BrewProcess.h"
 #include "baritone/process/MendingProcess.h"
 #include "baritone/process/CureProcess.h"
 #include "baritone/process/DeathRecoveryProcess.h"
@@ -99,6 +100,7 @@ public:
     SmithProcess& smith() { return smith_; }
     StonecutterProcess& stonecut() { return stonecut_; }
     LoomProcess& loom() { return loom_; }
+    BrewProcess& brew() { return brew_; }
     MendingProcess& mending() { return mending_; }
     FishingProcess& fishing() { return fishing_; }
     CureProcess& cure() { return cure_; }
@@ -158,6 +160,7 @@ private:
     SmithProcess smith_;
     StonecutterProcess stonecut_;
     LoomProcess loom_;
+    BrewProcess brew_;
     MendingProcess mending_;
     FishingProcess fishing_;
     CureProcess cure_;

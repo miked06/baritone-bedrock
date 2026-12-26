@@ -251,6 +251,28 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info(std::format("Stonecutting {}x {} at {} (input slot {})", repeats, args[2], args[0], inputSlot));
     }});
+    manager.add({{"brew"}, "brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]|status", "Brew potions at a registered brewing stand (blaze powder + ingredient + water bottles; slots 0-35)", [&bot](const Args& args) {
+        auto& process = bot.baritone().brew();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Brewing in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Brewing complete" : "Brewing idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 4 || args.size() > 5) throw CommandError("Usage: #brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the brewing stand with #storage add first");
+        const int fuelSlot = parseInt(args[1], "fuel slot"), ingredientSlot = parseInt(args[2], "ingredient slot"),
+                  bottleSlot = parseInt(args[3], "bottle slot");
+        const int repeats = args.size() == 5 ? parseInt(args[4], "repeats") : 1;
+        bot.cancelAll();
+        try { process.start(found->second, fuelSlot, ingredientSlot, bottleSlot, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Brewing {}x at {} (fuel slot {}, ingredient slot {}, bottles slot {})", repeats, args[0], fuelSlot, ingredientSlot, bottleSlot));
+    }});
     manager.add({{"loom"}, "loom <station> <bannerSlot> <dyeSlot> [patternSlot] [patternId] [repeats]|status", "Apply a banner pattern at a registered loom (slots 0-35; pattern item and built-in pattern selection optional as mapped)", [&bot](const Args& args) {
         auto& process = bot.baritone().loom();
         if (args.size() == 1 && args[0] == "status") {

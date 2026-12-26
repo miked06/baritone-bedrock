@@ -144,20 +144,26 @@ std::optional<PathingCommand> SmithProcess::onTick(bool failed, bool safe) {
         // Screen-path tap deposit: raw transfers to the smithing inputs are
         // rejected by the server (result 55, measured live). Taps target the
         // dedicated collections (slot 0 of each).
-        if (!p.tapSmithDeposit(invSlot, target->collection, 1, 0))
+        if (!p.tapSmithDeposit(invSlot, target->collection, 1, 0)) {
+            // The controller may lag the first container views by a few ticks
+            // right after opening; retry briefly before giving up.
+            if (phaseTicks_ < 200) return pause;
             return fail("Could not submit the smithing input tap deposit");
+        }
         next(kind == 0 ? Phase::InputReceipt : kind == 1 ? Phase::MaterialReceipt : Phase::TemplateReceipt);
         return pause;
     }
     if (phase_ == Phase::Preview) {
         if (phaseTicks_ < 6) return pause;
-        auto result = slotFor(3);
-        if (!result || result->stack.empty()) {
+        // The result preview lives in the controller (getTakeableItemStackBase
+        // fallback at controller+0xF0); the result container model stays empty.
+        const HotbarStack preview = p.smithPreview();
+        if (preview.empty()) {
             if (phaseTicks_ < 120) return pause;
             return fail("No smithing result appeared; check inputs (upgrade material/template combination)");
         }
-        expectedOutput_ = result->stack;
-        expectedResultName_ = result->stack.name;
+        expectedOutput_ = preview;
+        expectedResultName_ = preview.name;
         auto inSlot = slotFor(0);
         auto matSlot = slotFor(1);
         if (!inSlot || !matSlot || inSlot->stack.count != 1 || matSlot->stack.count != 1 ||
@@ -175,28 +181,28 @@ std::optional<PathingCommand> SmithProcess::onTick(bool failed, bool safe) {
     }
     if (phase_ == Phase::Take) {
         if (takeSlot_ < 0) {
-            auto result = slotFor(3);
-            if (!result || result->stack.empty()) {
+            const HotbarStack preview = p.smithPreview();
+            if (preview.empty()) {
                 if (phaseTicks_ > 120) return fail("Smithing result disappeared before it could be taken");
                 return pause;
             }
-            if (!sameItem(result->stack, expectedOutput_)) return fail("Smithing result changed before taking");
+            if (!sameItem(preview, expectedOutput_)) return fail("Smithing result changed before taking");
             int dest = -1;
             for (int i = 0; i < 36 && dest < 0; ++i)
                 if (p.hotbar(i).empty()) dest = i;
             if (dest < 0) return fail("No free inventory slot for the smithing result");
-            if (!p.transferContainerItem(*result, {"player", dest, true, {}}, 1))
+            // Native take through handleTakeAll: the smithing helper builds
+            // the upgrade request from the preview; raw transfers are refused.
+            if (!p.smithTake(dest))
                 return fail("Could not submit the smithing result take");
             takeSlot_ = dest;
             return pause;
         }
-        if (p.transferState() == TransferState::Rejected) return fail(p.transferError());
-        if (phaseTicks_ > 160) return fail("Smithing result take was not confirmed");
-        if (p.inventoryMovePending()) return pause;
-        auto after = slotFor(3);
+        if (phaseTicks_ > 200) return fail("Smithing result take was not confirmed");
         const HotbarStack landed = p.hotbar(takeSlot_);
+        if (!sameItem(landed, expectedOutput_) || landed.count != 1) return pause;
+        if (!p.smithPreview().empty()) return pause;
         takeSlot_ = -1;
-        if (!after || !after->stack.empty() || !sameItem(landed, expectedOutput_)) return pause;
         ++done_;
         if (done_ >= repeats_) {
             next(Phase::Close);

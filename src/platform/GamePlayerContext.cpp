@@ -593,7 +593,8 @@ std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
         // Distinct smithing/loom collections share network ids with other
         // screens' views: admit them by name even when another screen's view
         // with the same network id was processed first (dedup is per slot ref).
-        const bool isSmithingView = view.name.starts_with("smithing_table_") || view.name.starts_with("loom_");
+        const bool isSmithingView = view.name.starts_with("smithing_table_") || view.name.starts_with("loom_") ||
+                                    view.name.starts_with("brewing_");
         if (!isSmithingView &&
             view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
             view.networkName != 24 && view.networkName != 25 && view.networkName != 26 && view.networkName != 45 && view.networkName != 46 &&
@@ -757,6 +758,49 @@ bool GamePlayerContext::tapLoomDeposit(int inventorySlot, const std::string& dst
 }
 bool GamePlayerContext::selectLoomPattern(int patternId) {
     return player_ && sdk::selectLoomPattern(*player_, patternId);
+}
+baritone::HotbarStack GamePlayerContext::smithPreview() {
+    if (!player_ || !ownedContainerReady()) return {};
+    return describe(sdk::smithPreviewStack(*player_), true);
+}
+bool GamePlayerContext::smithTake(int inventorySlot) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    if (!hotbar(inventorySlot).empty()) return false;
+    const auto ids = sdk::smithTake(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                    inventorySlot < 9 ? inventorySlot : inventorySlot - 9);
+    return !ids.empty();
+}
+baritone::HotbarStack GamePlayerContext::loomPreview() {
+    if (!player_ || !ownedContainerReady()) return {};
+    return describe(sdk::loomPreviewStack(*player_), true);
+}
+bool GamePlayerContext::tapBrewDeposit(int inventorySlot, const std::string& dstCollection, int dstIndex) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 ||
+        dstIndex < 0)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, dstIndex);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::brewTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                         inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                         dstCollection, dstIndex, 1);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::loomTake(int inventorySlot) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    if (!hotbar(inventorySlot).empty()) return false;
+    const auto ids = sdk::loomTake(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                   inventorySlot < 9 ? inventorySlot : inventorySlot - 9);
+    return !ids.empty();
 }
 bool GamePlayerContext::moveToOffhand(int inventorySlot) {
     if (!player_ || inventorySlot < 0 || inventorySlot >= 36) return false;

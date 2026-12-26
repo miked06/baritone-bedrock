@@ -124,6 +124,10 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     else if (result.name[0]==42) result.slot+=10;
     else if (result.name[0]==43) result.slot+=11;
     else if (result.name[0]==44) result.slot+=12;
+    // Brewing stand shared-UI numbering (fuel receipt measured live: network
+    // 11 uses slot 4; ingredient/bottles offsets measured the same way).
+    else if (result.name[0]==11) result.slot+=4;
+    else if (result.name[0]==10) result.slot+=1;  // brewing bottles: model slot i -> receipt slot i+1
     return result;
 }
 const ItemStack* containerItem(LocalPlayer& player, const ContainerSlotRef& ref) {

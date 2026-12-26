@@ -142,8 +142,10 @@ std::optional<PathingCommand> LoomProcess::onTick(bool failed, bool safe) {
         if (!target || !target->stack.empty() || !sameItem(current, expected) || current.count < 1)
             return fail("Loom inventory/input changed before submission");
         // Screen-path tap deposit (raw workstation transfers are unreliable).
-        if (!p.tapLoomDeposit(invSlot, target->collection))
+        if (!p.tapLoomDeposit(invSlot, target->collection)) {
+            if (phaseTicks_ < 200) return pause;
             return fail("Could not submit the loom input tap deposit");
+        }
         next(kind == 0 ? Phase::BannerReceipt : kind == 1 ? Phase::DyeReceipt : Phase::PatternReceipt);
         return pause;
     }

@@ -153,6 +153,13 @@ public:
     virtual bool selectStonecutterRecipe(const std::string& /*outputItem*/) { return false; }
     virtual bool tapLoomDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/) { return false; }
     virtual bool selectLoomPattern(int /*patternId*/) { return false; }
+    // Station result previews (controller-embedded ItemStackBase) and native
+    // takes through handleTakeAll; empty/false when unavailable.
+    virtual HotbarStack smithPreview() { return {}; }
+    virtual bool smithTake(int /*inventorySlot*/) { return false; }
+    virtual HotbarStack loomPreview() { return {}; }
+    virtual bool loomTake(int /*inventorySlot*/) { return false; }
+    virtual bool tapBrewDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*dstIndex*/) { return false; }
     // Moves one item from an inventory slot into the offhand (opens the
     // inventory screen if needed, sends a tracked transfer, closes it).
     // Call repeatedly; true while in progress or done, false on failure.

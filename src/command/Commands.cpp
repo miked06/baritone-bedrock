@@ -1490,6 +1490,13 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      chat::info("Loom dump written to log.txt");
                  }});
 
+    manager.add({{"stationdump"}, "stationdump [tag]", "Dev: log open-container controllers and views",
+                 [](const Args& args) {
+                     auto& player = requirePlayer();
+                     sdk::stationDump(player, args.empty() ? std::string{} : args[0]);
+                     chat::info("Station dump written to log.txt");
+                 }});
+
     manager.add({{"quiet"}, "quiet <on|off>", "Dev: hide bot messages in chat (they remain in log.txt)",
                  [](const Args& args) {
                      bool on = args.empty() || args[0] == "on";
