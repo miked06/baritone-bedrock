@@ -898,9 +898,11 @@ bool screenSelectTrial(LocalPlayer& player, const std::string& name, int index) 
     // Only the loom/cartography screen controllers are known-safe here; the
     // smithing screen controller faults inside slot57/53 with guessed names.
     if (vt - base != 0x1035DA10 && vt - base != 0x10364090) return false;
-    mem::callVirtual<void, const std::string&, int>(sctrl, 57, name, index);
-    mem::callVirtual<void, const std::string&, int>(sctrl, 53, name, index);
-    return true;
+    // NOTE: calling slots 57+53 with a guessed collection name faults inside
+    // the game's selection lookup (bot disabled by the watchdog). Disabled
+    // until the loom pattern binding name is identified from the UI files;
+    // keep this a dry-run so the dev command can never crash the bot again.
+    return false;
 }
 
 // Built-in pattern selection still needs the controller model layout mapped.
