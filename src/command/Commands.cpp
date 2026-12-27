@@ -701,6 +701,32 @@ void registerAll(CommandManager& manager, Bot& bot) {
         chat::info(range > 0 ? std::format("Farming within a radius of {} blocks", range) : "Farming");
     }});
 
+    manager.add({{"farmloop"}, "farmloop <chest> [radius] [waitSeconds]|stop|status", "Loop farm cycles: harvest+replant, deposit crop drops at a registered chest, repeat (waiting for growth between empty cycles)", [&bot](const Args& args) {
+        auto& loop = bot.farmLoopProcess();
+        if (args.size() == 1 && args[0] == "stop") {
+            loop.stop();
+            chat::info("Farm loop stopped");
+            return;
+        }
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(loop.active() ? std::format("Farm loop running: {} cycle(s), {} crop(s) harvested total", loop.cycles(), loop.totalHarvested())
+                                     : (loop.succeeded() ? "Farm loop complete" : "Farm loop idle"));
+            if (!loop.failure().empty()) chat::error(loop.failure());
+            return;
+        }
+        if (args.empty() || args.size() > 3) throw CommandError("Usage: #farmloop <chest> [radius] [waitSeconds]; stop; status");
+        auto& player = requirePlayer();
+        const auto& locations = bot.baritone().storage().locations();
+        if (!locations.contains(args[0])) throw CommandError("Register the deposit chest with #storage add first");
+        const int range = args.size() >= 2 ? parseInt(args[1], "radius") : 0;
+        const int waitSeconds = args.size() >= 3 ? parseInt(args[2], "wait seconds") : 120;
+        if (range < 0 || range > 256 || waitSeconds < 10 || waitSeconds > 3600)
+            throw CommandError("Radius must be 0..256 and wait seconds 10..3600");
+        bot.prepareTasks();
+        loop.start(feetPos(player), range, args[0], waitSeconds);
+        chat::info(std::format("Farm loop started at {} {}: depositing at '{}', growth wait {}s", feetPos(player).x, feetPos(player).z, args[0], waitSeconds));
+    }});
+
     // ---- cache (Baritone: find, repack, blacklist) ----
     manager.add({{"find"}, "find <block> [block...]", "Show known block locations (loaded chunks and cache)",
                  [](const Args& args) {

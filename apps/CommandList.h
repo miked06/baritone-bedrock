@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 141> panelCommands{{
+inline constexpr std::array<PanelCommand, 142> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -47,6 +47,7 @@ inline constexpr std::array<PanelCommand, 141> panelCommands{{
     {"explorefilter", "explorefilter <file.json> [invert]", "Mark chunks as already explored for #explore (JSON list of {\"x\":..,\"z\":..})"},
     {"export", "export <name.mcstructure>", "Export the newest selection's loaded blocks and supported states"},
     {"farm", "farm [radius]", "Harvest mature crops and replant them"},
+    {"farmloop", "farmloop <chest> [radius] [waitSeconds]|stop|status", "Loop farm cycles: harvest+replant, deposit crop drops at a registered chest, repeat (waiting for growth between empty cycles)"},
     {"find", "find <block> [block...]", "Show known block locations (loaded chunks and cache)"},
     {"findbiome", "findbiome <snowy|desert|jungle|savanna|badlands|mushroom|deep_dark|taiga|mangrove|cherry|pale_garden|stop>", "Announce when terrain matching the biome heuristic is detected nearby (travel or #explore to search)"},
     {"fish", "fish; stop; status", "Fish from nearby water: cast, reel in on a bite, pick up the catch and repeat"},

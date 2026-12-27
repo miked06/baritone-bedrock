@@ -39,6 +39,7 @@ bool Bot::start() {
         else chat::info(msg);
     });
     gather_ = std::make_unique<baritone::GatherProcess>(*baritone_);
+    farmLoop_ = std::make_unique<baritone::FarmLoopProcess>(*baritone_);
     baritone::Baritone::setNotifier([](const std::string& msg, bool error) { notify::show("Baritone", msg, error); });
     baritone::debugSink() = [](const std::string& line) { logger::debug("{}", line); };
     player_.setToolPolicy([this](const baritone::HotbarStack& stack) { return !baritone_ || baritone_->maintenance().permits(stack); });
@@ -68,6 +69,7 @@ void Bot::stop() {
     logger::info("unload stage: game mode vtable hooks restored");
     lookingHud_.shutdown();
     if (gather_) gather_->stop();
+    if (farmLoop_) farmLoop_->stop();
     {
         std::lock_guard lock(diagnosticMutex_);
         diagnosticsStopped_ = true;
@@ -118,6 +120,7 @@ void Bot::cancelAll() {
     testAction_.reset();
     manualLook_.reset();
     if (gather_) gather_->stop();
+    if (farmLoop_) farmLoop_->stop();
     afkEnabled_ = false;
     biomeSearch_.clear();
     resetAutoFeatures();
@@ -561,6 +564,7 @@ void Bot::onTick(void* level) {
         perf::Scope coreTiming(perf::Metric::CoreTick);
         baritone_->tick(tracker.snapshot());
         tickGather();
+        if (farmLoop_ && farmLoop_->active()) farmLoop_->tick();
         tickConstructionJournal();
     }
     if(assistEnabled_ && ticks_%10==0) {
