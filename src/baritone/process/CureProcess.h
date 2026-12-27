@@ -34,8 +34,8 @@ private:
     uint64_t targetId_ = 0;
     Vec3d targetPos_{};
     int splashSlot_ = -1, appleSlot_ = -1;
-    int splashCountBefore_ = 0, appleCountBefore_ = 0;
-    bool holdStarted_ = false;
+    int splashCountBefore_ = 0, appleCountBefore_ = 0, splashClicks_ = 0;
+    bool holdStarted_ = false, thrown_ = false;
     int attempts_ = 0;
 
     void next(Phase phase) { phase_ = phase; phaseTicks_ = 0; }

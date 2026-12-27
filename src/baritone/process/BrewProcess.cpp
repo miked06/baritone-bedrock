@@ -10,9 +10,8 @@ bool sameItem(const HotbarStack& a, const HotbarStack& b) {
     return a.name == b.name && a.damage == b.damage && a.enchantments == b.enchantments &&
            a.customName == b.customName;
 }
-bool isWaterBottle(const HotbarStack& s) {
-    return (s.name == "minecraft:potion" && s.potionData == 0) || s.name == "minecraft:water_bottle";
-}
+// Any drinkable potion can be a brewing bottle (water -> effect -> splash...).
+bool isBrewBottle(const HotbarStack& s) { return s.name == "minecraft:potion" || s.name == "minecraft:water_bottle"; }
 bool isPotion(const HotbarStack& s) {
     return s.name == "minecraft:potion" || s.name == "minecraft:splash_potion" ||
            s.name == "minecraft:lingering_potion";
@@ -32,11 +31,16 @@ void BrewProcess::start(BlockPos station, int fuelSlot, int ingredientSlot, int 
         throw std::invalid_argument("The fuel slot must hold blaze powder");
     if (ingredient_.empty())
         throw std::invalid_argument("The ingredient slot must hold an item");
-    // Water bottles may be spread over several x1 stacks: queue up to 3.
+    // Bottles may be spread over several x1 stacks: queue up to 3 of the
+    // first potion kind found (water bottles, or a drinkable potion for
+    // later brewing stages such as weakness -> splash weakness).
     bottleQueue_.clear();
+    int firstPotionData = 0;
     for (int i = 0; i < 36 && bottleQueue_.size() < 3; ++i) {
         const HotbarStack s = p.hotbar(i);
-        if (!isWaterBottle(s)) continue;
+        if (!isBrewBottle(s)) continue;
+        if (!bottleQueue_.empty() && s.potionData != firstPotionData) continue;
+        if (bottleQueue_.empty()) firstPotionData = s.potionData;
         const int take = s.count < 3 - static_cast<int>(bottleQueue_.size()) ? s.count : 3 - static_cast<int>(bottleQueue_.size());
         for (int k = 0; k < take; ++k) bottleQueue_.push_back(i);
     }
@@ -126,8 +130,12 @@ std::optional<PathingCommand> BrewProcess::onTick(bool failed, bool safe) {
         if (!fuel || !ing || !b0 || !slotFor(2, 1) || !slotFor(2, 2))
             return fail("The registered block is not a supported brewing interface");
         if (!fuel->stack.empty() || !ing->stack.empty() || !b0->stack.empty() ||
-            !slotFor(2, 1)->stack.empty() || !slotFor(2, 2)->stack.empty())
+            !slotFor(2, 1)->stack.empty() || !slotFor(2, 2)->stack.empty()) {
+            // Container models can lag a few ticks after a previous batch;
+            // give the reads a moment to settle before failing.
+            if (phaseTicks_ < 200) return pause;
             return fail("Brewing requires initially empty inputs");
+        }
         bottleCount_ = static_cast<int>(bottleQueue_.size());
         bottleIndex_ = 0;
         next(Phase::Fuel);
@@ -171,7 +179,11 @@ std::optional<PathingCommand> BrewProcess::onTick(bool failed, bool safe) {
         bool allBrewed = bottleCount_ > 0;
         for (int i = 0; i < bottleCount_; ++i) {
             auto s = slotFor(2, i);
-            if (!s || s->stack.empty() || !isPotion(s->stack) || s->stack.potionData == 0) allBrewed = false;
+            // Brewed when the stack changed from the deposited bottle kind
+            // (water data 0 -> effect, or drinkable -> splash by gunpowder).
+            if (!s || s->stack.empty() || !isPotion(s->stack) ||
+                (s->stack.name == bottle_.name && s->stack.potionData == bottle_.potionData))
+                allBrewed = false;
         }
         if (allBrewed) {
             bottlesToTake_ = bottleCount_;
@@ -194,7 +206,9 @@ std::optional<PathingCommand> BrewProcess::onTick(bool failed, bool safe) {
                 for (int i = 0; i < 36; ++i) {
                     const HotbarStack s = p.hotbar(i);
                     if (s.empty()) continue;
-                    if (bottles ? sameItem(s, proto) && isWaterBottle(s) : sameItem(s, proto)) return i;
+                    if (bottles ? sameItem(s, proto) && isBrewBottle(s) && s.potionData == proto.potionData
+                                : sameItem(s, proto))
+                        return i;
                 }
                 return -1;
             };
@@ -203,7 +217,7 @@ std::optional<PathingCommand> BrewProcess::onTick(bool failed, bool safe) {
             std::vector<int> nextQueue;
             for (int i = 0; i < 36 && nextQueue.size() < 3; ++i) {
                 const HotbarStack s = p.hotbar(i);
-                if (!isWaterBottle(s) || !sameItem(s, bottle_)) continue;
+                if (!isBrewBottle(s) || s.potionData != bottle_.potionData || !sameItem(s, bottle_)) continue;
                 const int take = s.count < 3 - static_cast<int>(nextQueue.size()) ? s.count
                                                                                      : 3 - static_cast<int>(nextQueue.size());
                 for (int k = 0; k < take; ++k) nextQueue.push_back(i);
