@@ -88,6 +88,9 @@ public:
     // Enchantments (Bedrock ids: 15 efficiency, 16 silk touch, 17 unbreaking...) -> level.
     std::vector<std::pair<int, int>> enchants() const;
     std::string customName() const;
+    // Potion data value (Bedrock aux: 5/6 night vision, 12/13 fire resistance,
+    // 19/20 water breathing, 34/35 weakness...), -1 for non-potions.
+    int potionData() const;
 };
 
 class Inventory {
@@ -191,6 +194,19 @@ public:
         }
         return std::nullopt;
     }
+    // Remaining ticks of an active effect (Bedrock effect id), -1 if none.
+    int effectDurationTicks(uint32_t id) {
+        auto* c = static_cast<const uint8_t*>(entityContext().raw(componentHash("MobEffectsComponent")));
+        if (!c || !mem::isReadable(c, 16)) return -1;
+        auto begin = mem::member<const uint8_t*>(c, 0);
+        auto end = mem::member<const uint8_t*>(c, 8);
+        if (!begin || end < begin || (end - begin) % offsets::MobEffectInstance_size != 0) return -1;
+        const uint8_t* inst = begin + id * offsets::MobEffectInstance_size;
+        if (inst >= end || !mem::isReadable(inst, offsets::MobEffectInstance_size)) return -1;
+        if (mem::member<uint32_t>(inst, 0) != id) return -1;
+        const int duration = mem::member<int32_t>(inst, offsets::MobEffectInstance_duration);
+        return duration > 0 ? duration : -1;
+    }
     // Amplifier of an active effect (Bedrock effect id: 3 haste, 4 mining fatigue...), -1 if none.
     int effectAmplifier(uint32_t id) {
         auto* c = static_cast<const uint8_t*>(entityContext().raw(componentHash("MobEffectsComponent")));
@@ -202,6 +218,12 @@ public:
         if (inst >= end || !mem::isReadable(inst, offsets::MobEffectInstance_size)) return -1;
         if (mem::member<uint32_t>(inst, 0) != id || mem::member<int32_t>(inst, offsets::MobEffectInstance_duration) <= 0) return -1;
         return mem::member<int32_t>(inst, offsets::MobEffectInstance_amplifier);
+    }
+    Inventory* handContainer() {
+        auto* c = static_cast<Inventory* const*>(entityContext().raw(componentHash("ActorEquipmentComponent")));
+        if (!c || !mem::isReadable(c, sizeof(void*))) return nullptr;
+        Inventory* hand = c[0];
+        return (hand && mem::isReadable(hand, 16)) ? hand : nullptr;
     }
     Inventory* armorContainer() {
         auto* c = static_cast<Inventory* const*>(entityContext().raw(componentHash("ActorEquipmentComponent")));

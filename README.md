@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/miked06/baritone-bedrock/actions/workflows/build.yml"><img alt="Build" src="https://github.com/miked06/baritone-bedrock/actions/workflows/build.yml/badge.svg"></a>
   <a href="COPYING.LESSER"><img alt="License: LGPL-3.0" src="https://img.shields.io/badge/license-LGPL--3.0-blue.svg"></a>
-  <img alt="Minecraft Bedrock 26.70" src="https://img.shields.io/badge/Minecraft%20Bedrock-26.70-green.svg">
+  <img alt="Minecraft Bedrock 26.71" src="https://img.shields.io/badge/Minecraft%20Bedrock-26.71-green.svg">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg">
   <img alt="C++23" src="https://img.shields.io/badge/C%2B%2B-23-orange.svg">
 </p>
@@ -25,7 +25,7 @@
 Baritone Bedrock runs in Minecraft Bedrock for Windows. Use chat commands to navigate and automate in-game tasks. The optional Windows control panel shows the bot's status and a map of the area around the player.
 
 > [!IMPORTANT]
-> **Supported game version: Minecraft Bedrock 26.70 for Windows** (package `1.26.7101.0`).
+> **Supported game version: Minecraft Bedrock 26.71 for Windows** (package `1.26.7101.0`).
 > The DLL checks the package version before installing hooks and refuses unsupported builds. Other versions need updated signatures, offsets and calling conventions (see [Updating to a new game version](docs/DEVELOPMENT.md#updating-to-a-new-game-version)).
 
 > [!WARNING]
@@ -38,11 +38,14 @@ Baritone Bedrock runs in Minecraft Bedrock for Windows. Use chat commands to nav
 | 🧭 **Pathfinding** | A* over the real world with Baritone's movements: walk, sprint, ascend, descend, fall, diagonal, pillar, parkour, including experimental offset jumps, low ceilings and narrow landings, ladders, swimming, breaking and placing blocks on the way. Long trips are planned in segments, through chunks remembered in a long-distance cache. |
 | ⛏️ **Mining** | `#mine diamond` finds ores (loaded chunks + cache), mines them and picks up the drops. When no target is known, it branch-mines for underground blocks and searches at the surface for blocks such as logs and sand. `#mine wood` matches natural logs, wood blocks and Nether stems. |
 | 🏗️ **Building** | `#build` loads `.mcstructure`, `.schem` (Sponge), `.litematic` and `.schematic` files, converts Java block names to Bedrock and reproduces block orientation (stairs, logs, slabs, furnaces, chests...). `#sel` builds boxes, walls, spheres and cylinders. |
-| 🌾 **Farming** | `#farm` harvests ripe crops, replants, uses bone meal and picks everything up. |
+| 🌾 **Farming & animals** | `#farm` harvests ripe crops, replants, uses bone meal and picks everything up; `#breed`/`#animals` breed and harvest animals while keeping a minimum population, `#trees` fells and replants, `#harvest` works sugar cane, bamboo, cactus, pumpkin and melon, and `#fish` fishes from nearby water without moving. |
+| 🏭 **Production** | `#gather` mines every material of the loaded schematic and deposits it at registered chests; `#craft auto`/`#produce` recursively craft items through the game's own recipe book (tabs selected automatically), `#smelt`/`#workshop` run furnaces, and `#repair` fixes tools at an anvil/grindstone or by mending. Enchanting-table and villager-trade automation is partially supported on 26.71 (see [Commands](docs/COMMANDS.md)). |
+| ⛏️ **Excavations** | `#quarry` clears a selected area top-down while preserving an access ramp; `#mining plan/start vein\|tunnel\|branch` surveys and excavates bounded mining layouts, with clean preflight refusals. |
 | 🪂 **Elytra** | `#elytra` plans a 3D flight path, steers by simulating the elytra physics, fires rockets when needed, swaps a worn elytra and lands safely. |
 | 💧 **Water bucket clutch** | Falls of up to 20 blocks are planned with a water bucket: the bot places the water just before landing and picks it back up. |
 | 👣 **Follow, explore, more** | `#follow`, `#explore`, `#tunnel`, `#surface`, `#axis`, `#click`, `#come`, waypoints (`#wp`, automatic `death` and `bed` waypoints), `#find`... |
-| 🎨 **Rendering** | The path, the goal, the blocks to break or place and the selections are drawn in the world with the game's own renderer. |
+| 🎨 **Rendering** | The path, the goal, the blocks to break or place and the selections are drawn in the world with the game's own renderer. `#highlight` outlines chosen block types through walls, and entity boxes only appear for the active process's targets. |
+| 🤖 **Automation** | Registered storage (`#storage`, `#restock`, `#loadout`), persistent tasks and workflows (`#task`, `#workflow`), a survival assistant (`#survival`: eat, retreat, resupply), tool maintenance (`#maintenance`) and anti-AFK hopping (`#afk`). `#history undo` restores blocks the bot changed. |
 | ⚙️ **Settings** | Java user-setting names, platform-specific defaults where needed, named profiles and persistence. See [docs/SETTINGS.md](docs/SETTINGS.md). |
 | 🧱 **Schematic preview** | Built-in Bedrock alternative to an open Schematica/Litematica placement: load, preview, move, rotate, mirror, select layers, count materials and build. See [docs/SCHEMATICS.md](docs/SCHEMATICS.md). |
 
@@ -51,7 +54,7 @@ Baritone Bedrock runs in Minecraft Bedrock for Windows. Use chat commands to nav
 ### Requirements
 
 - Windows 10 or 11, x64.
-- Minecraft Bedrock **26.70** (package `1.26.7101.0`, the Microsoft Store / Xbox app version).
+- Minecraft Bedrock **26.71** (package `1.26.7101.0`, the Microsoft Store / Xbox app version).
 - A compatible DLL injector.
 
 ### Install
@@ -64,7 +67,7 @@ Baritone Bedrock runs in Minecraft Bedrock for Windows. Use chat commands to nav
 
 For a desktop view of the bot's status and map, run `BaritoneControlPanel.exe` from the same release after the DLL has loaded.
 
-Type commands in the chat, starting with `#`. They are handled locally and never sent to the server. `#unload` removes the bot cleanly.
+Type commands in the chat, starting with `#`. They are handled locally and never sent to the server. `#unload` stops the bot cleanly and leaves the game running (soft unload — restart Minecraft to load a different build).
 
 > [!NOTE]
 > All built-in messages, command help, notifications and diagnostics are in English.
@@ -76,6 +79,8 @@ Type commands in the chat, starting with `#`. They are handled locally and never
 #goto crafting_table       walk to the closest crafting table
 #mine 32 diamond           mine 32 diamonds and pick them up
 #follow player Steve       follow a player
+#breed cow 3               breed cows until 3 babies are born
+#fish                      fish from the nearest water
 #build house.mcstructure   build a schematic from the schematics folder
 #elytra 2000 -500          fly there with an elytra and fireworks
 #stop                      stop everything
@@ -92,6 +97,7 @@ Everything the bot writes is in `%LOCALAPPDATA%\BaritoneBedrock\`:
 |---|---|
 | `log.txt` | The log of the last session (attach it to bug reports) |
 | `settings.txt` | The settings you changed, loaded on every injection |
+| `profiles\` | Named settings profiles (`#profile save/load`) |
 | `waypoints\<world>.txt` | Waypoints of each world |
 | `schematics\` | Files for `#build` |
 | `cache\<world>\dim<n>\` | The long-distance cache (2 bits per block) |
@@ -106,6 +112,7 @@ Everything the bot writes is in `%LOCALAPPDATA%\BaritoneBedrock\`:
 | [Windows automation](docs/WINDOWS_NEXT.md) | Production, the control panel, rail routes and validation |
 | [Schematics](docs/SCHEMATICS.md) | Loading, previewing and building structures |
 | [Differences with Baritone Java](docs/PARITY.md) | What works the same, what differs on Bedrock and why |
+| [Feature ideas](docs/FEATURE_IDEAS.md) | Prioritized list of features that could be added next |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common problems and how to fix them |
 | [Building](docs/BUILDING.md) | Compiling the DLL and running the tests |
 | [Architecture](docs/ARCHITECTURE.md) | How the bot is organized and how it talks to the game |

@@ -28,7 +28,7 @@ public:
 private:
     enum class Phase { Open, Item, ItemReceipt, Lapis, LapisReceipt, Choose, Result, TakeReceipt, Close, Return };
     Phase phase_ = Phase::Open;
-    bool active_ = false, succeeded_ = false;
+    bool active_ = false, succeeded_ = false, optionsHeld_ = false;
     std::string failure_;
     BlockPos station_{}, origin_{};
     int itemSlot_ = 0, lapisSlot_ = 0, option_ = 1, ticks_ = 0, phaseTicks_ = 0;

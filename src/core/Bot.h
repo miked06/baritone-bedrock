@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "baritone/Baritone.h"
@@ -14,6 +15,7 @@
 #include "baritone/pathing/calc/PathPreview.h"
 #include "baritone/selection/ClickSelection.h"
 #include "baritone/process/GatherProcess.h"
+#include "baritone/process/FarmLoopProcess.h"
 #include "baritone/schematic/SchematicWorkspace.h"
 #include "baritone/schematic/SchematicCatalog.h"
 #include "baritone/schematic/QuarryPlan.h"
@@ -65,6 +67,32 @@ public:
     baritone::PathingBehavior& pathing() { return baritone_->pathing(); }
     baritone::InventoryBehavior& inventory() { return baritone_->inventory(); }
     platform::GamePlayerContext& player() { return player_; }
+    // #pearl: starts a throw at a target block; on refusal returns false and sets error.
+    bool startPearlThrow(const baritone::BlockPos& target, std::string& error);
+    bool pearlBusy() const { return pearlBusy_; }
+    // #riptide: launches the player with a riptide trident toward a target block.
+    bool startRiptideThrow(const baritone::BlockPos& target, std::string& error);
+    bool riptideBusy() const { return riptideBusy_; }
+    // #rule: trigger -> action bindings between the automations (per-session).
+    struct Rule {
+        int triggerKind = 0;  // 1 health<, 2 hunger<, 3 invfull, 4 hostile within, 5 item, 6 noitem
+        int triggerValue = 0;
+        std::string triggerItem;
+        std::string triggerText;
+        std::string action;        // eat | flee | stop | goto | deposit
+        std::string actionItem;    // deposit: item to deposit
+        std::string actionLocation;  // deposit: registered storage location
+        int actionCount = 0;       // deposit: amount
+        baritone::BlockPos actionPos{};  // goto target
+        bool wasTriggered = false;
+        uint64_t lastFireTick = 0;
+    };
+    void addRule(Rule rule);
+    bool removeRule(std::size_t index);
+    void clearRules();
+    const std::vector<Rule>& rules() const { return rules_; }
+    bool rulesEnabled() const { return rulesEnabled_; }
+    void setRulesEnabled(bool enabled) { rulesEnabled_ = enabled; }
     baritone::WaypointStore& waypoints() { return waypoints_; }
     baritone::SchematicWorkspace& schematics() { return schematics_; }
     baritone::SchematicCatalog& placements() { return placements_; }
@@ -106,6 +134,8 @@ public:
     void startGather(bool remaining, std::vector<std::string> chests);
     baritone::GatherProcess& gatherProcess() { return *gather_; }
     bool gatherActive() const { return gather_ && gather_->active(); }
+    baritone::FarmLoopProcess& farmLoopProcess() { return *farmLoop_; }
+    bool farmLoopActive() const { return farmLoop_ && farmLoop_->active(); }
     // What #autodiag prints about the manual automation features.
     std::string autoDiagText();
     std::string gatherListStatus();
@@ -163,6 +193,7 @@ private:
     void bindWorldPlayer(sdk::LocalPlayer* player);
     void applyOutput(const baritone::MovementState& out, bool active);
     void onDeath(sdk::LocalPlayer& player);
+    void onRespawn();
     std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> selectionBoxes() const;
     bool wasDead_ = false;
     bool wasSleeping_ = false;
@@ -194,6 +225,15 @@ private:
     void tickMiningPlan();
     // Manual-play automation (autoEat, autoWaterClutch, lookingAtHud, render scans).
     bool tickAutoEat();          // true when eating consumed this tick
+    bool beginAutoEat(bool forced);  // start an eat cycle now (forced ignores the autoEat setting)
+    void tickRules();            // #rule trigger evaluation (edge-fired actions)
+    void tickAutoTotem();
+    bool tickAutoEffects();         // true when drinking consumed this tick
+    bool tickAutoEquip();           // true while an equip sequence owns the tick
+    bool tickShieldAssist();        // true while the shield is raised
+    bool tickEmergencyEscape();     // true while a hazard reflex owns the tick
+    bool tickPearlThrow();          // true while a #pearl throw sequence owns the tick
+    bool tickRiptideThrow();        // true while a #riptide sequence owns the tick
     void tickWaterClutch();
     void resetClutch(bool restoreSlot);
     void tickLookingHud();
@@ -203,10 +243,73 @@ private:
     double clutchFallDistance() const;
     void tickGather();
     std::unique_ptr<baritone::GatherProcess> gather_;
+    std::unique_ptr<baritone::FarmLoopProcess> farmLoop_;
     bool gatherAfterSurvey_ = false;
     std::vector<std::string> gatherPendingChests_;
+    uint64_t totemCooldownUntil_ = 0;
+    // autoEffects state
+    bool effectBusy_ = false;
+    bool effectMilk_ = false;
+    int effectPrevSlot_ = -1;
+    int effectSlot_ = -1;
+    int effectCountBefore_ = 0;
+    uint64_t effectStartedTick_ = 0;
+    uint64_t effectCooldownUntil_ = 0;
+    std::string effectName_;      // effect being applied (readable name), empty for milk
+    std::string effectItemName_;  // item being consumed (for count tracking)
+    // autoEquip state
+    bool equipBusy_ = false;
+    int equipPhase_ = 0;  // 0 = swap from main inventory, 1 = held in hand, 2 = clicked, confirming
+    int equipArmorSlot_ = -1;
+    int equipHandSlot_ = -1;
+    int equipPrevSlot_ = -1;
+    bool equipClicked_ = false;
+    std::string equipItemName_;
+    std::string equipWornBefore_;
+    uint64_t equipStartedTick_ = 0;
+    uint64_t equipCooldownUntil_ = 0;
+    // shieldAssist state
+    bool shieldBlocking_ = false;
+    bool shieldOffhand_ = false;
+    bool shieldOverride_ = false;  // the user changed slot mid-block: stay lowered until the threat clears
+    int shieldSlot_ = -1;
+    int shieldPrevSlot_ = -1;
+    int shieldNoThreatTicks_ = 0;
+    std::string shieldThreat_;
+    std::unordered_map<uint64_t, baritone::Vec3d> shieldPrevPos_;
+    // emergencyEscape state (1 lava, 2 drowning, 3 cobweb/powder snow, 4 void fall)
+    int escapeKind_ = 0;
+    int escapePrevSlot_ = -1;
+    int escapeSlot_ = -1;
+    int submergedTicks_ = 0;
+    int escapeSurfaceTicks_ = 0;
+    uint64_t escapeStartedTick_ = 0;
+    uint64_t escapeCooldownUntil_ = 0;
+    std::string escapeHazard_;
+    // #pearl throw state (0 prepare, 1 aiming, 2 thrown, waiting for the teleport)
+    bool pearlBusy_ = false;
+    int pearlPhase_ = 0;
+    baritone::BlockPos pearlTarget_{};
+    int pearlPrevSlot_ = -1;
+    int pearlSlot_ = -1;
+    uint64_t pearlStartedTick_ = 0;
+    baritone::Vec3d pearlThrowPos_{};
+    baritone::Rotation pearlWanted_{};
+    // #riptide state (0 prepare, 1 aiming, 2 launched, waiting for the landing)
+    bool riptideBusy_ = false;
+    int riptidePhase_ = 0;
+    baritone::BlockPos riptideTarget_{};
+    int riptidePrevSlot_ = -1;
+    int riptideSlot_ = -1;
+    uint64_t riptideStartedTick_ = 0;
+    uint64_t riptideChargeTick_ = 0;
+    baritone::Vec3d riptideThrowPos_{};
+    // #rule state
+    std::vector<Rule> rules_;
+    bool rulesEnabled_ = true;
     // autoEat state
     bool eating_ = false;
+    bool eatForced_ = false;
     int eatPrevSlot_ = -1;
     int eatSlot_ = -1;
     uint64_t eatStartedTick_ = 0;

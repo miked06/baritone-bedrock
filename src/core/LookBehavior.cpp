@@ -46,9 +46,6 @@ Rotation LookBehavior::peekRotation(const Rotation& target, const Rotation& prev
     float desiredYaw = target.yaw;
     float desiredPitch = target.pitch;
     if (desiredPitch == prev.pitch) desiredPitch = nudgeToLevel(desiredPitch);
-    // Block-interact aims (breaking/placing) are precise: the per-tick random
-    // offsets would swing the crosshair off the block between ticks, making
-    // the raycast hop to a neighbour and restarting the block's damage.
     if (!precise) {
         desiredYaw += static_cast<float>(randomYawOffset_);
         desiredPitch += static_cast<float>(randomPitchOffset_);
@@ -67,6 +64,13 @@ void LookBehavior::updateTarget(const Rotation& target, bool blockInteract, bool
     else mode = Mode::Client;
 
     Applied out;
+    // Block interactions (forceRotations) aim at precise targets — a crop
+    // hitbox can be a few pixels tall, and the per-tick random offsets
+    // (randomLooking113 ±1°+) move the aim off it between the process's
+    // isLookingAt check and the game's raycast for the click. Java clicks
+    // in the same tick it checks; our synthetic clicks are fed on the next
+    // mouse poll, by when the jitter has re-rolled. Drop the jitter for
+    // block-interact aims only (free-look movement keeps it).
     out.player = peekRotation(target, current, blockInteract);
     // smoothing buffers of the wanted rotations (Java onPlayerUpdate POST)
     smoothYaw_.push_back(target.yaw);

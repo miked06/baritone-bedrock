@@ -38,14 +38,22 @@ DWORD WINAPI mainThread(LPVOID) {
     }
 
     logger::info("Unloading...");
+    // Disable and drain every detour FIRST: while Bot::stop() runs, no game
+    // thread may re-enter bot code (the old order stopped the bot while tick /
+    // render detours were still live, which corrupted state and crashed the
+    // game seconds later). Trampolines are left in place (soft unload).
+    hooks::beginShutdown();
+    logger::info("unload stage: hooks disabled and drained");
     // stop() accesses game objects; do not call it after a compatibility failure.
     if (compatible) Bot::get().stop();
-    hooks::shutdown();
+    logger::info("unload stage: bot stopped");
     platform::WorldTracker::get().reset();  // writes the long-distance cache
-    logger::info("Unloaded.");
+    logger::info("unload stage: world tracker reset");
+    logger::info("Unloaded. The DLL stays mapped (restart Minecraft for a new build).");
     logger::shutdown();
     if (unloadEvent) CloseHandle(unloadEvent);
-    FreeLibraryAndExitThread(g_module, 0);
+    (void)g_module;
+    return 0;
 }
 
 }  // namespace

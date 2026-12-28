@@ -200,7 +200,11 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     std::function<bool(const HotbarStack&)> boneMeal = isBoneMeal;
     for (const BlockPos& pos : bonemealable) {
         if (!inReach(pos)) continue;
-        // a young crop is only a few pixels high: the game's own ray must hit it, so aim low
+        // Aim low at the crop itself: bone meal must land on the crop's own
+        // (tiny, age-scaled) hitbox — clicking the farmland under it does
+        // not grow it on Bedrock. The interaction look path drops the
+        // random-look jitter (see LookBehavior) so the aim the process
+        // verifies is the aim the game raycasts for the click.
         Vec3d low{pos.x + 0.5, pos.y + 0.08, pos.z + 0.5};
         Rotation rot = rotation_utils::calcRotationFromVec3d(ec.playerHead(), low, ec.playerRotations());
         auto hit = rayTrace(ctx.bsi, ec.playerHead(), rot, reach);

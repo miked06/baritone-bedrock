@@ -39,6 +39,7 @@ bool Bot::start() {
         else chat::info(msg);
     });
     gather_ = std::make_unique<baritone::GatherProcess>(*baritone_);
+    farmLoop_ = std::make_unique<baritone::FarmLoopProcess>(*baritone_);
     baritone::Baritone::setNotifier([](const std::string& msg, bool error) { notify::show("Baritone", msg, error); });
     baritone::debugSink() = [](const std::string& line) { logger::debug("{}", line); };
     player_.setToolPolicy([this](const baritone::HotbarStack& stack) { return !baritone_ || baritone_->maintenance().permits(stack); });
@@ -65,8 +66,10 @@ bool Bot::start() {
 
 void Bot::stop() {
     gamehooks::uninstallGameModeHooks();
+    logger::info("unload stage: game mode vtable hooks restored");
     lookingHud_.shutdown();
     if (gather_) gather_->stop();
+    if (farmLoop_) farmLoop_->stop();
     {
         std::lock_guard lock(diagnosticMutex_);
         diagnosticsStopped_ = true;
@@ -74,16 +77,20 @@ void Bot::stop() {
     }
     watchdog::stop();
     devpipe::stop();
+    logger::info("unload stage: pipe and watchdog stopped");
     notify::shutdown();
     cancelAll();
+    logger::info("unload stage: tasks cancelled");
     if(constructionJournal_.valid()) {
         try{constructionJournal_.get();}catch(const std::exception& error){logger::error("Construction checkpoint failed during shutdown: {}",error.what());}
     }
     taskWriter_.wait();
     schematicLoad_.wait();
     updateFocusOverride(false);
+    logger::info("unload stage: journals written");
     platform::PathRenderer::get().shutdown();
     if (baritone_) baritone_->shutdown();
+    logger::info("unload stage: baritone shut down");
 }
 
 int Bot::loadSettings() {
@@ -113,6 +120,7 @@ void Bot::cancelAll() {
     testAction_.reset();
     manualLook_.reset();
     if (gather_) gather_->stop();
+    if (farmLoop_) farmLoop_->stop();
     afkEnabled_ = false;
     biomeSearch_.clear();
     resetAutoFeatures();
@@ -430,6 +438,7 @@ void Bot::onTick(void* level) {
 
     bool dead = player->isDead();
     if (dead && !wasDead_) onDeath(*player);
+    if (!dead && wasDead_) onRespawn();
     wasDead_ = dead;
     if (dead) return;  // death screen: nothing to drive
     bool sleeping = player->isSleeping();
@@ -513,6 +522,14 @@ void Bot::onTick(void* level) {
     }
 
     if (tickAutoEat()) return;  // eating interrupts other processes for this tick
+    tickAutoTotem();
+    if (tickAutoEffects()) return;  // drinking interrupts other processes for this tick
+    if (tickAutoEquip()) return;    // equipping interrupts other processes for this tick
+    if (tickShieldAssist()) return;  // shield raised: other processes wait
+    if (tickEmergencyEscape()) return;  // hazard reflex: other processes wait
+    tickRules();                        // #rule actions (eat/flee/goto/deposit/stop) fire on edges
+    if (tickPearlThrow()) return;       // #pearl sequence: other processes wait
+    if (tickRiptideThrow()) return;     // #riptide sequence: other processes wait
     tickWaterClutch();
 
     if (jumpTicks_ > 0) {
@@ -550,6 +567,7 @@ void Bot::onTick(void* level) {
         perf::Scope coreTiming(perf::Metric::CoreTick);
         baritone_->tick(tracker.snapshot());
         tickGather();
+        if (farmLoop_ && farmLoop_->active()) farmLoop_->tick();
         tickConstructionJournal();
     }
     if(assistEnabled_ && ticks_%10==0) {
@@ -680,6 +698,18 @@ std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> Bot::selectionBox
     std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> out;
     for (const auto& sel : baritone_->selections().all()) out.emplace_back(sel.pos1, sel.pos2);
     return out;
+}
+
+// After a respawn: optionally walk back to the death spot, pick up the
+// drops and re-equip the active loadout (see DeathRecoveryProcess).
+void Bot::onRespawn() {
+    if (!baritone::Settings::get().deathRecovery || !baritone_) return;
+    auto wp = waypoints_.find("death");
+    if (!wp) return;
+    if (wp->dimension != platform::WorldTracker::get().dimension()) return;
+    cancelAll();
+    chat::info(std::format("Respawned; recovering items at death location ({})", wp->pos));
+    baritone_->deathRecovery().start(wp->pos);
 }
 
 // Baritone's MemoryBehavior: a "bed" waypoint on the bed the player uses.

@@ -8,10 +8,12 @@ namespace baritone {
 class AnimalProcess : public Process {
 public:
     using Process::Process;
-    void start(std::string species, bool harvest, int count, int keep, int radius);
+    // nameFilter (optional): only animals whose custom (name tag) name matches
+    // (case-insensitive) are targeted.
+    void start(std::string species, bool harvest, int count, int keep, int radius, std::string nameFilter = {});
     // #breed: like start(false, ...) but completion counts newborns of the
     // species appearing nearby, not feeds.
-    void startBreeding(std::string species, int babies, int radius);
+    void startBreeding(std::string species, int babies, int radius, std::string nameFilter = {});
     const std::string& species() const { return species_; }
     // Numeric actor type for a species on this game build (the name string is
     // empty for most actors on 26.71, the numeric type is reliable). Measured
@@ -25,6 +27,7 @@ private:
     bool active_ = false, harvest_ = false, attempted_ = false;
     bool breedBabies_ = false, fedOnce_ = false, baselineDone_ = false;
     std::string species_;
+    std::string nameFilter_;
     std::optional<uint32_t> speciesTypeId_;
     int requested_ = 0, completed_ = 0, keep_ = 2, radius_ = 16, actionTicks_ = 0;
     BlockPos center_{};

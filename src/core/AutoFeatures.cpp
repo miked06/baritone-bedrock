@@ -3,8 +3,10 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <unordered_set>
@@ -128,6 +130,24 @@ bool gameWindowForeground() {
 
 // ---------------------------------------------------------------- autoEat
 
+bool Bot::beginAutoEat(bool forced) {
+    auto& player = player_;
+    if (eating_ || !player.valid() || player.isCreative() || player.containerOpen() ||
+        player.inventoryMovePending() || player.slotChangePending())
+        return false;
+    const auto [slot, nutrition] = bestFoodSlot(player);
+    if (slot < 0 || nutrition <= 0) return false;
+    eatPrevSlot_ = player.selectedSlot();
+    eatSlot_ = slot;
+    eating_ = true;
+    eatForced_ = forced;
+    eatStartedTick_ = ticks_;
+    releaseControl();  // interrupt whatever the bot was doing while eating
+    player.selectSlot(slot);
+    logger::debug("autoEat: eating {} from slot {} (hunger {})", player.hotbar(slot).name, slot, player.foodLevel());
+    return true;
+}
+
 bool Bot::tickAutoEat() {
     const auto& settings = Settings::get();
     auto& player = player_;
@@ -136,10 +156,11 @@ bool Bot::tickAutoEat() {
         return false;
     }
     if (eating_) {
-        if (!settings.autoEat || player.isCreative()) {
+        if ((!settings.autoEat && !eatForced_) || player.isCreative()) {
             player.holdUseItem(false);
             if (eatPrevSlot_ >= 0 && player.selectedSlot() == eatSlot_) player.selectSlot(eatPrevSlot_);
             eating_ = false;
+            eatForced_ = false;
             eatPrevSlot_ = eatSlot_ = -1;
             return false;
         }
@@ -163,6 +184,7 @@ bool Bot::tickAutoEat() {
             player.holdUseItem(false);
             if (eatPrevSlot_ >= 0) player.selectSlot(eatPrevSlot_);
             eating_ = false;
+            eatForced_ = false;
             eatPrevSlot_ = eatSlot_ = -1;
             return false;
         }
@@ -173,16 +195,1040 @@ bool Bot::tickAutoEat() {
         player.slotChangePending())
         return false;
     if (player.foodLevel() >= settings.autoEatBelow) return false;
-    const auto [slot, nutrition] = bestFoodSlot(player);
-    if (slot < 0 || nutrition <= 0) return false;
-    eatPrevSlot_ = player.selectedSlot();
-    eatSlot_ = slot;
-    eating_ = true;
-    eatStartedTick_ = ticks_;
-    releaseControl();  // interrupt whatever the bot was doing while eating
+    return beginAutoEat(false);
+}
+
+// ---------------------------------------------------------------- autoTotem
+
+void Bot::tickAutoTotem() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    if (!settings.autoTotem || !player.valid() || player.isCreative()) return;
+    if (player.offhand().name == "minecraft:totem_of_undying") return;
+    if (ticks_ < totemCooldownUntil_) return;
+    int slot = -1;
+    for (int pass = 0; pass < 2 && slot < 0; ++pass)
+        for (int i = pass ? 9 : 0; i < (pass ? 36 : 9); ++i)
+            if (player.hotbar(i).name == "minecraft:totem_of_undying") { slot = i; break; }
+    if (slot < 0) return;
+    if (!player.moveToOffhand(slot)) {
+        totemCooldownUntil_ = ticks_ + 100;
+        logger::debug("autoTotem: moving totem from slot {} failed; backing off", slot);
+        return;
+    }
+    logger::debug("autoTotem: moving totem from slot {} into the offhand", slot);
+}
+
+// ----------------------------------------------------------- autoEffects
+
+bool Bot::tickAutoEffects() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto finish = [&] {
+        player.holdUseItem(false);
+        if (effectPrevSlot_ >= 0 && player.selectedSlot() == effectSlot_) player.selectSlot(effectPrevSlot_);
+        effectBusy_ = false;
+        effectPrevSlot_ = effectSlot_ = -1;
+        effectCooldownUntil_ = ticks_ + 100;
+    };
+    if (effectBusy_) {
+        if (!settings.autoEffects || !player.valid() || player.isCreative()) {
+            finish();
+            return false;
+        }
+        if (player.containerOpen()) {
+            player.holdUseItem(false);
+            effectStartedTick_ = ticks_;  // an open screen pauses drinking, not the timeout budget
+            return true;  // paused while a screen is open
+        }
+        static constexpr const char* negatives[] = {"slowness", "mining_fatigue", "blindness", "hunger",
+                                                    "weakness", "poison", "wither", "fatal_poison", "nausea"};
+        const bool satisfied = effectMilk_
+            ? std::ranges::none_of(negatives, [&](const char* e) { return player.effectAmplifier(e) >= 0; })
+            : player.effectDuration(effectName_) >= 0;
+        const bool consumed = player.countItem(effectItemName_) < effectCountBefore_;
+        const bool timedOut = ticks_ - effectStartedTick_ > 200;
+        const bool slotEmpty = effectSlot_ < 0 || player.hotbar(effectSlot_).empty();
+        if (satisfied || consumed || timedOut || slotEmpty) {
+            logger::debug("autoEffects: {} finished (satisfied={} consumed={} timeout={} slotEmpty={} inWater={} containerOpen={})",
+                          effectName_.empty() ? effectItemName_ : effectName_, satisfied, consumed, timedOut, slotEmpty,
+                          player.isInWater(), player.containerOpen());
+            finish();
+            return false;
+        }
+        if (!player.slotChangePending() && player.selectedSlot() == effectSlot_) player.holdUseItem(true);
+        return true;  // drinking consumes the tick, like eating
+    }
+    if (!settings.autoEffects || !player.valid() || player.isCreative() || player.containerOpen() ||
+        player.inventoryMovePending() || player.slotChangePending() || ticks_ < effectCooldownUntil_)
+        return false;
+
+    const auto findHotbar = [&](const auto& pred) {
+        for (int slot = 0; slot < 9; ++slot) {
+            const auto stack = player.hotbar(slot);
+            if (!stack.empty() && pred(stack)) return slot;
+        }
+        return -1;
+    };
+    static constexpr const char* negatives[] = {"slowness", "mining_fatigue", "blindness", "hunger",
+                                                "weakness", "poison", "wither", "fatal_poison", "nausea"};
+    const bool anyNegative = std::ranges::any_of(negatives, [&](const char* e) { return player.effectAmplifier(e) >= 0; });
+    const bool anyManagedBuff = player.effectAmplifier("fire_resistance") >= 0 ||
+                                player.effectAmplifier("water_breathing") >= 0 ||
+                                player.effectAmplifier("night_vision") >= 0;
+    const int dimension = platform::WorldTracker::get().dimension();
+    const auto undergroundDark = [&] {
+        auto snapshot = platform::WorldTracker::get().snapshot();
+        if (!snapshot) return false;
+        BlockStateInterface blocks(snapshot);
+        const BlockPos feet = baritone_->playerFeet();
+        for (int y = feet.y + 3; y <= feet.y + 18; ++y)
+            if (blocks.props(feet.x, y, feet.z).type == BlockType::Air) return false;
+        return true;
+    };
+    const auto isPotion = [](const HotbarStack& s, std::initializer_list<int> datas) {
+        return s.name == "minecraft:potion" &&
+               std::ranges::find(datas, s.potionData) != datas.end();
+    };
+
+    int slot = -1;
+    std::string effect, why;
+    bool milk = false;
+    if (anyNegative && !anyManagedBuff) {
+        slot = findHotbar([](const HotbarStack& s) { return s.name == "minecraft:milk_bucket"; });
+        if (slot >= 0) { milk = true; why = "drinking milk to clear negative effects"; }
+    }
+    if (slot < 0 && dimension == 1 && player.effectAmplifier("fire_resistance") < 0) {
+        slot = findHotbar([&](const HotbarStack& s) { return isPotion(s, {12, 13}); });
+        if (slot >= 0) { effect = "fire_resistance"; why = "drinking fire resistance for the Nether"; }
+    }
+    if (slot < 0 && player.isInWater() && player.effectAmplifier("water_breathing") < 0) {
+        slot = findHotbar([&](const HotbarStack& s) { return isPotion(s, {19, 20}); });
+        if (slot >= 0) { effect = "water_breathing"; why = "drinking water breathing"; }
+    }
+    if (slot < 0 && player.effectAmplifier("night_vision") < 0 && (dimension != 0 || undergroundDark())) {
+        slot = findHotbar([&](const HotbarStack& s) { return isPotion(s, {5, 6}); });
+        if (slot >= 0) { effect = "night_vision"; why = "drinking night vision"; }
+    }
+    if (slot < 0) return false;
+
+    effectPrevSlot_ = player.selectedSlot();
+    effectSlot_ = slot;
+    effectMilk_ = milk;
+    effectName_ = effect;
+    effectItemName_ = player.hotbar(slot).name;
+    effectCountBefore_ = player.countItem(player.hotbar(slot).name);
+    effectBusy_ = true;
+    effectStartedTick_ = ticks_;
+    releaseControl();
     player.selectSlot(slot);
-    logger::debug("autoEat: hunger {} below {}, eating {} from slot {}", player.foodLevel(), settings.autoEatBelow,
-                  player.hotbar(slot).name, slot);
+    logger::debug("autoEffects: {} ({} from slot {})", why, player.hotbar(slot).name, slot);
+    return true;
+}
+
+// ------------------------------------------------------------ autoEquip
+
+namespace {
+// Armor piece info: which worn slot it belongs to and its defense value.
+struct ArmorInfo {
+    int slot = -1;     // 0 head, 1 chest, 2 legs, 3 feet
+    int defense = 0;
+};
+
+ArmorInfo armorInfo(std::string_view name) {
+    if (name == "minecraft:turtle_helmet") return {0, 2};
+    static constexpr std::pair<std::string_view, std::array<int, 4>> materials[] = {
+        {"leather", {1, 3, 2, 1}},   {"copper", {2, 5, 4, 2}},     {"chainmail", {2, 5, 4, 1}},
+        {"golden", {2, 5, 3, 1}},    {"iron", {2, 6, 5, 2}},       {"diamond", {3, 8, 6, 3}},
+        {"netherite", {3, 8, 6, 3}},
+    };
+    constexpr std::pair<std::string_view, int> suffixes[] = {
+        {"_helmet", 0}, {"_chestplate", 1}, {"_leggings", 2}, {"_boots", 3},
+    };
+    std::string_view base = name.starts_with("minecraft:") ? name.substr(10) : name;
+    for (auto [suffix, slot] : suffixes) {
+        if (!base.ends_with(suffix)) continue;
+        const std::string_view material = base.substr(0, base.size() - suffix.size());
+        for (auto [matName, def] : materials)
+            if (matName == material) return {slot, def[slot]};
+        return {slot, 0};  // armor-shaped but unknown material (pumpkin, mob heads...)
+    }
+    return {};
+}
+
+int armorRemaining(const HotbarStack& s) { return s.maxDamage > 0 ? s.maxDamage - s.damage : 1 << 28; }
+}  // namespace
+
+bool Bot::tickAutoEquip() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto finish = [&] {
+        if (equipPrevSlot_ >= 0 && equipHandSlot_ >= 0 && player.valid() &&
+            player.selectedSlot() == equipHandSlot_)
+            player.selectSlot(equipPrevSlot_);
+        equipBusy_ = false;
+        equipPhase_ = 0;
+        equipArmorSlot_ = equipHandSlot_ = equipPrevSlot_ = -1;
+        equipClicked_ = false;
+    };
+    if (equipBusy_) {
+        if (!settings.autoEquip || !player.valid() || player.isCreative()) {
+            finish();
+            return false;
+        }
+        if (player.containerOpen()) {
+            equipStartedTick_ = ticks_;  // a screen pauses equipping, not the timeout budget
+            return true;
+        }
+        if (ticks_ - equipStartedTick_ > 160) {
+            logger::debug("autoEquip: equipping {} timed out; backing off", equipItemName_);
+            equipCooldownUntil_ = ticks_ + 200;
+            finish();
+            return false;
+        }
+        if (equipPhase_ == 0) {  // waiting for the swap out of the main inventory
+            if (player.inventoryMovePending()) return true;
+            if (player.hotbar(equipHandSlot_).name == equipItemName_) {
+                equipPhase_ = 1;
+                player.selectSlot(equipHandSlot_);
+                return true;
+            }
+            if (ticks_ - equipStartedTick_ > 100) {
+                logger::debug("autoEquip: could not bring {} to the hand; backing off", equipItemName_);
+                equipCooldownUntil_ = ticks_ + 200;
+                finish();
+            }
+            return true;
+        }
+        if (equipPhase_ == 1) {  // piece in hand: right-click equips it (the game swaps with the worn piece)
+            if (player.slotChangePending()) return true;
+            if (player.selectedSlot() == equipHandSlot_) {
+                if (player.useHeldItem()) {
+                    equipClicked_ = true;
+                    equipPhase_ = 2;
+                }
+                return true;
+            }
+            player.selectSlot(equipHandSlot_);
+            return true;
+        }
+        // phase 2: confirm the worn piece changed
+        const std::string wornNow = player.armor(equipArmorSlot_).name;
+        if (wornNow == equipItemName_ || wornNow != equipWornBefore_) {
+            logger::debug("autoEquip: wearing {} (slot {})", equipItemName_, equipArmorSlot_);
+            equipCooldownUntil_ = ticks_ + 20;
+            finish();
+            return false;
+        }
+        if (ticks_ % 10 == 0 && !player.slotChangePending() && player.selectedSlot() == equipHandSlot_)
+            player.useHeldItem();  // the click may have been swallowed; retry until the timeout
+        return true;
+    }
+    if (!settings.autoEquip || !player.valid() || player.isCreative() || player.containerOpen() ||
+        player.inventoryMovePending() || player.slotChangePending() || ticks_ < equipCooldownUntil_)
+        return false;
+
+    static constexpr const char* slotNames[] = {"helmet", "chestplate", "leggings", "boots"};
+    for (int armorSlot = 0; armorSlot < 4; ++armorSlot) {
+        const HotbarStack worn = player.armor(armorSlot);
+        if (armorSlot == 1 && worn.name == "minecraft:elytra") continue;  // elytra swaps are ElytraProcess's job
+        const ArmorInfo wornInfo = armorInfo(worn.name);
+        // best candidate in the whole inventory: defense, then mending, then remaining durability
+        int bestSlot = -1, bestDef = -1;
+        bool bestMending = false;
+        int bestRemaining = -1;
+        HotbarStack best;
+        for (int i = 0; i < 36; ++i) {
+            const HotbarStack s = player.hotbar(i);
+            const ArmorInfo info = armorInfo(s.name);
+            if (info.slot != armorSlot || info.defense <= 0) continue;
+            const int remaining = armorRemaining(s);
+            if (info.defense > bestDef || (info.defense == bestDef && s.mending && !bestMending) ||
+                (info.defense == bestDef && s.mending == bestMending && remaining > bestRemaining)) {
+                bestSlot = i;
+                bestDef = info.defense;
+                bestMending = s.mending;
+                bestRemaining = remaining;
+                best = s;
+            }
+        }
+        if (bestSlot < 0) continue;
+        const int wornRemaining = armorRemaining(worn);
+        bool better = false;
+        if (worn.empty() || bestDef > wornInfo.defense) {
+            better = true;
+        } else if (bestDef == wornInfo.defense) {
+            if (best.mending && !worn.mending && bestRemaining >= wornRemaining)
+                better = true;  // mending order: XP then repairs the worn piece
+            else if (best.mending == worn.mending && worn.maxDamage > 0 &&
+                     wornRemaining * 100 < worn.maxDamage * 15 && bestRemaining > wornRemaining * 2)
+                better = true;  // worn piece below 15%: replace it with a much fresher spare
+        }
+        if (!better) continue;
+
+        equipPrevSlot_ = player.selectedSlot();
+        equipArmorSlot_ = armorSlot;
+        equipItemName_ = best.name;
+        equipWornBefore_ = worn.name;
+        equipClicked_ = false;
+        if (bestSlot < 9) {
+            equipHandSlot_ = bestSlot;
+            equipPhase_ = 1;
+        } else {
+            equipHandSlot_ = equipPrevSlot_;
+            equipPhase_ = 0;
+            if (!player.swapSlots(bestSlot, equipHandSlot_)) {
+                equipCooldownUntil_ = ticks_ + 100;
+                logger::debug("autoEquip: swap for {} could not be submitted; backing off", best.name);
+                return false;
+            }
+        }
+        equipBusy_ = true;
+        equipStartedTick_ = ticks_;
+        releaseControl();
+        if (equipPhase_ == 1) player.selectSlot(equipHandSlot_);
+        logger::debug("autoEquip: wearing {} ({}) over {}", best.name, slotNames[armorSlot],
+                      worn.empty() ? std::string{"nothing"} : worn.name);
+        return true;
+    }
+    return false;
+}
+
+// --------------------------------------------------------- shieldAssist
+
+bool Bot::tickShieldAssist() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto lower = [&](bool restoreSlot) {
+        player.holdUseItem(false);
+        if (restoreSlot && !shieldOffhand_ && shieldPrevSlot_ >= 0 && shieldSlot_ >= 0 &&
+            player.valid() && player.selectedSlot() == shieldSlot_)
+            player.selectSlot(shieldPrevSlot_);
+        shieldBlocking_ = false;
+        shieldOffhand_ = false;
+        shieldSlot_ = shieldPrevSlot_ = -1;
+        shieldNoThreatTicks_ = 0;
+    };
+    if (!settings.shieldAssist || !player.valid() || player.isCreative()) {
+        if (shieldBlocking_) lower(true);
+        shieldPrevPos_.clear();
+        shieldOverride_ = false;
+        return false;
+    }
+
+    // --- threat scan (also keeps the per-entity positions for projectile velocity)
+    static const std::unordered_set<std::string> hostiles = {
+        "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager",
+        "minecraft:skeleton", "minecraft:stray", "minecraft:wither_skeleton", "minecraft:spider",
+        "minecraft:cave_spider", "minecraft:creeper", "minecraft:enderman", "minecraft:blaze",
+        "minecraft:ghast", "minecraft:phantom", "minecraft:pillager", "minecraft:vindicator",
+        "minecraft:ravager", "minecraft:evoker", "minecraft:vex", "minecraft:warden",
+        "minecraft:silverfish", "minecraft:endermite", "minecraft:zombified_piglin",
+        "minecraft:magma_cube", "minecraft:hoglin", "minecraft:piglin", "minecraft:breeze",
+    };
+    const auto isProjectile = [](std::string_view type) {
+        return type.contains("arrow") || type == "minecraft:thrown_trident" || type == "minecraft:fireball" ||
+               type == "minecraft:small_fireball" || type == "minecraft:dragon_fireball" ||
+               type == "minecraft:wither_skull" || type == "minecraft:shulker_bullet" ||
+               type == "minecraft:llama_spit" || type == "minecraft:breeze_wind_charge";
+    };
+    const Vec3d me = player.position();
+    bool threat = false;
+    std::string label;
+    std::unordered_map<uint64_t, Vec3d> next;
+    for (const auto& e : player.entities()) {
+        if (e.dead || e.isPlayer || e.id == 0) continue;
+        next[e.id] = e.position;
+        const double dx = me.x - e.position.x, dy = me.y + 1.0 - (e.position.y + 0.9), dz = me.z - e.position.z;
+        const double dist2 = dx * dx + dy * dy + dz * dz;
+        if (!threat && isProjectile(e.type) && dist2 < 64.0) {
+            bool incoming = dist2 < 9.0;
+            if (const auto it = shieldPrevPos_.find(e.id); it != shieldPrevPos_.end()) {
+                const double vx = e.position.x - it->second.x, vy = e.position.y - it->second.y,
+                             vz = e.position.z - it->second.z;
+                incoming = incoming || vx * dx + vy * dy + vz * dz > 0.0;  // moving toward the player
+            }
+            if (incoming) {
+                threat = true;
+                label = e.type;
+            }
+        }
+        if (!threat && hostiles.contains(e.type) && dist2 < 20.25) {  // within 4.5 blocks
+            threat = true;
+            label = e.type;
+        }
+    }
+    shieldPrevPos_ = std::move(next);
+    shieldThreat_ = threat ? label : std::string{};
+
+    if (shieldBlocking_) {
+        if (player.containerOpen()) {
+            lower(true);
+            return false;
+        }
+        if (player.offhand().name != "minecraft:shield") {
+            // manual override: the shield left the offhand (swap key F, autoTotem, ...)
+            lower(false);
+            shieldOverride_ = true;
+            logger::debug("shieldAssist: lowered after the shield left the offhand");
+            return false;
+        }
+        if (threat) {
+            shieldNoThreatTicks_ = 0;
+            player.holdUseItem(true);
+            return true;
+        }
+        if (++shieldNoThreatTicks_ > 10) {
+            lower(true);
+            shieldOverride_ = false;
+            logger::debug("shieldAssist: lowered, no threat");
+            return false;
+        }
+        player.holdUseItem(true);  // grace period: keep the shield up briefly
+        return true;
+    }
+
+    if (shieldOverride_) {
+        if (!threat) shieldOverride_ = false;
+        return false;  // stay lowered while the overridden threat persists
+    }
+    if (!threat || player.containerOpen()) return false;
+
+    // Bedrock shields only block from the offhand (verified live: a main-hand
+    // shield never raises), so the shield must already be in the offhand. With
+    // autoTotem on, the totem owns the offhand and the shield stays lowered.
+    if (player.offhand().name != "minecraft:shield") return false;
+    const HotbarStack held = player.hotbar(player.selectedSlot());
+    // holding use with a tool/empty main hand is safe (no placing/eating); with a
+    // block or food it would trigger that item instead of the offhand shield
+    if (!held.empty() && held.tool == Tool::None) return false;
+
+    shieldBlocking_ = true;
+    shieldOffhand_ = true;
+    shieldNoThreatTicks_ = 0;
+    releaseControl();
+    player.holdUseItem(true);
+    logger::debug("shieldAssist: raising shield against {} (offhand)", label);
+    return true;
+}
+
+// ------------------------------------------------------- emergencyEscape
+
+bool Bot::tickEmergencyEscape() {
+    const auto& settings = Settings::get();
+    auto& player = player_;
+    const auto cleanup = [&] {
+        if (escapeKind_ == 3) player.stopBreaking();
+        releaseControl();
+        if (escapePrevSlot_ >= 0 && escapeSlot_ >= 0 && player.valid() && player.selectedSlot() == escapeSlot_)
+            player.selectSlot(escapePrevSlot_);
+        escapeKind_ = 0;
+        escapePrevSlot_ = escapeSlot_ = -1;
+        escapeHazard_.clear();
+    };
+    if (!settings.emergencyEscape || !player.valid() || player.isCreative()) {
+        submergedTicks_ = 0;
+        if (escapeKind_) cleanup();
+        return false;
+    }
+    auto snapshot = platform::WorldTracker::get().snapshot();
+    if (!snapshot) return false;
+    BlockStateInterface blocks(snapshot);
+    const BlockPos feet = baritone_->playerFeet();
+    const Vec3d eye = player.eyePosition();
+    const auto at = [&](const BlockPos& p) { return blocks.props(p.x, p.y, p.z); };
+    const BlockProps feetP = at(feet);
+    const BlockProps headP = at({feet.x, feet.y + 1, feet.z});
+    const BlockProps eyeP = at({static_cast<int>(std::floor(eye.x)), static_cast<int>(std::floor(eye.y)),
+                                static_cast<int>(std::floor(eye.z))});
+    submergedTicks_ = eyeP.fluid == Fluid::Water ? submergedTicks_ + 1 : 0;
+
+    const bool lava = feetP.fluid == Fluid::Lava || headP.fluid == Fluid::Lava;
+    const bool powder = feetP.type == BlockType::PowderSnow || headP.type == BlockType::PowderSnow;
+    const bool cobweb = feetP.type == BlockType::Cobweb || headP.type == BlockType::Cobweb;
+    bool voidFall = false;
+    if (!player.onGround() && player.velocity().y < -0.8) {
+        voidFall = true;
+        for (int dy = 1; dy <= 10 && voidFall; ++dy)
+            if (at({feet.x, feet.y - dy, feet.z}).collides) voidFall = false;
+    }
+    int hazardKind = 0;
+    std::string label;
+    if (lava) {
+        hazardKind = 1;
+        label = "lava";
+    } else if (cobweb || powder) {
+        hazardKind = 3;
+        label = cobweb ? "cobweb" : "powder snow";
+    } else if (voidFall) {
+        hazardKind = 4;
+        label = "void fall";
+    } else if (submergedTicks_ > 40) {
+        hazardKind = 2;
+        label = "drowning";
+    }
+    if (!label.empty() || !escapeKind_) escapeHazard_ = label;
+
+    const auto engage = [&](int kind) {
+        escapeKind_ = kind;
+        escapeStartedTick_ = ticks_;
+        escapePrevSlot_ = -1;
+        escapeSlot_ = -1;
+        if (kind == 3) {  // break out: hold the best tool for the job
+            escapePrevSlot_ = player.selectedSlot();
+            int bestRank = -1;
+            for (int i = 0; i < 9; ++i) {
+                const HotbarStack s = player.hotbar(i);
+                const int rank = s.tool == Tool::Shears ? 3 : s.tool == Tool::Sword ? 2 : s.tool != Tool::None ? 1 : -1;
+                if (rank > bestRank) {
+                    bestRank = rank;
+                    escapeSlot_ = i;
+                }
+            }
+            if (escapeSlot_ >= 0 && escapeSlot_ != escapePrevSlot_) player.selectSlot(escapeSlot_);
+        } else if (kind == 4) {  // void fall: hold a placeable block (not gravity-fed)
+            static constexpr const char* gravity[] = {"_sand", "gravel", "concrete_powder", "_powder_snow"};
+            escapePrevSlot_ = player.selectedSlot();
+            for (int i = 0; i < 9 && escapeSlot_ < 0; ++i) {
+                const HotbarStack s = player.hotbar(i);
+                if (!s.isBlock || s.count <= 0) continue;
+                bool gravityFed = false;
+                for (const char* g : gravity)
+                    if (s.name.ends_with(g) || s.name == g) gravityFed = true;
+                if (!gravityFed) escapeSlot_ = i;
+            }
+            if (escapeSlot_ < 0) {
+                escapeKind_ = 0;
+                return false;  // nothing to place: let the fall happen (water clutch may still save)
+            }
+            if (escapeSlot_ != escapePrevSlot_) player.selectSlot(escapeSlot_);
+        }
+        releaseControl();
+        logger::debug("emergencyEscape: {} detected, escaping", label);
+        return true;
+    };
+
+    if (escapeKind_) {
+        if (player.containerOpen()) {
+            cleanup();
+            return false;
+        }
+        if (ticks_ - escapeStartedTick_ > 200) {
+            logger::debug("emergencyEscape: {} escape timed out; backing off", escapeHazard_);
+            escapeCooldownUntil_ = ticks_ + 100;
+            cleanup();
+            return false;
+        }
+        if (escapeKind_ == 2) {
+            // drowning: bobbing at the surface flickers the eye in/out of water;
+            // only finish after the head stayed out for a sustained stretch
+            if (eyeP.fluid == Fluid::Water) {
+                escapeSurfaceTicks_ = 0;
+            } else if (++escapeSurfaceTicks_ > 20) {
+                logger::debug("emergencyEscape: escaped {}", escapeHazard_);
+                escapeSurfaceTicks_ = 0;
+                cleanup();
+                return false;
+            }
+        } else if (hazardKind == 0) {
+            logger::debug("emergencyEscape: escaped {}", escapeHazard_);
+            cleanup();
+            return false;
+        }
+        if (hazardKind != 0 && hazardKind != escapeKind_) {
+            cleanup();
+            if (!engage(hazardKind)) return false;
+        }
+    } else {
+        if (!hazardKind || player.containerOpen() || ticks_ < escapeCooldownUntil_) return false;
+        if (!engage(hazardKind)) return false;
+    }
+
+    if (escapeKind_ == 1) {  // lava: hop forward out of the pool
+        input_.clear();
+        input_.set(Key::Jump, true);
+        input_.set(Key::MoveForward, true);
+        input_.setControlling(true);
+        return true;
+    }
+    if (escapeKind_ == 2) {  // drowning: swim up (hold jump) until the head clears the surface
+        input_.clear();
+        input_.set(Key::Jump, true);
+        input_.setControlling(true);
+        return true;
+    }
+    if (escapeKind_ == 3) {  // cobweb / powder snow: break the block trapping the player
+        const bool feetTrapped = cobweb ? feetP.type == BlockType::Cobweb : feetP.type == BlockType::PowderSnow;
+        const BlockPos target = feetTrapped ? feet : BlockPos{feet.x, feet.y + 1, feet.z};
+        const Vec3d center{target.x + 0.5, target.y + 0.5, target.z + 0.5};
+        const Rotation wanted = rotation_utils::calcRotationFromVec3d(eye, center, player.rotation());
+        look_.updateTarget(Rotation{wanted.yaw, std::clamp(wanted.pitch, -90.f, 90.f)}, true, false, player.rotation());
+        if (auto hit = rayTrace(blocks, eye, player.rotation(), player.blockReachDistance());
+            hit && hit->pos == target && !player.slotChangePending())
+            player.startOrContinueBreaking(hit->pos, hit->face);
+        return true;
+    }
+    // void fall: place a block under the feet
+    const BlockPos below{feet.x, feet.y - 1, feet.z};
+    if (at(below).type == BlockType::Air && player.selectedSlot() == escapeSlot_ && !player.slotChangePending())
+        player.useItemOn(below, Direction::Up, Vec3d{});
+    return true;
+}
+
+// ------------------------------------------------------------------ rules
+
+void Bot::addRule(Rule rule) { rules_.push_back(std::move(rule)); }
+
+bool Bot::removeRule(std::size_t index) {
+    if (index >= rules_.size()) return false;
+    rules_.erase(rules_.begin() + static_cast<std::ptrdiff_t>(index));
+    return true;
+}
+
+void Bot::clearRules() { rules_.clear(); }
+
+void Bot::tickRules() {
+    if (!rulesEnabled_ || rules_.empty() || !player_.valid()) return;
+    auto& player = player_;
+    static const std::unordered_set<std::string> hostiles = {
+        "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager",
+        "minecraft:skeleton", "minecraft:stray", "minecraft:wither_skeleton", "minecraft:spider",
+        "minecraft:cave_spider", "minecraft:creeper", "minecraft:enderman", "minecraft:blaze",
+        "minecraft:ghast", "minecraft:phantom", "minecraft:pillager", "minecraft:vindicator",
+        "minecraft:ravager", "minecraft:evoker", "minecraft:vex", "minecraft:warden",
+        "minecraft:silverfish", "minecraft:endermite", "minecraft:zombified_piglin",
+        "minecraft:magma_cube", "minecraft:hoglin", "minecraft:piglin", "minecraft:breeze",
+    };
+    const Vec3d me = player.position();
+    std::optional<Vec3d> nearestHostile;
+    double nearestHostileDist2 = 1e100;
+    for (const auto& e : player.entities()) {
+        if (e.dead || e.isPlayer || e.isItem || !hostiles.contains(e.type)) continue;
+        const double d2 = (e.position - me).lengthSq();
+        if (d2 < nearestHostileDist2) {
+            nearestHostileDist2 = d2;
+            nearestHostile = e.position;
+        }
+    }
+    int emptySlots = 0;
+    for (int i = 0; i < 36; ++i)
+        if (player.hotbar(i).empty()) ++emptySlots;
+
+    for (auto& rule : rules_) {
+        bool trig = false;
+        switch (rule.triggerKind) {
+            case 1: trig = player.health() < static_cast<float>(rule.triggerValue); break;
+            case 2: trig = player.foodLevel() < rule.triggerValue; break;
+            case 3: trig = emptySlots == 0; break;
+            case 4: trig = nearestHostile.has_value() &&
+                           nearestHostileDist2 <= static_cast<double>(rule.triggerValue) * rule.triggerValue;
+                break;
+            case 5: trig = player.countItem(rule.triggerItem) > 0; break;
+            case 6: trig = player.countItem(rule.triggerItem) == 0; break;
+        }
+        if (trig && !rule.wasTriggered && ticks_ >= rule.lastFireTick + 200) {
+            rule.lastFireTick = ticks_;
+            chat::info(std::format("Rule fired: {} -> {}", rule.triggerText, rule.action));
+            if (rule.action == "eat") {
+                if (!beginAutoEat(true)) logger::debug("rule eat: no food available");
+            } else if (rule.action == "stop") {
+                cancelAll();
+            } else if (rule.action == "goto") {
+                cancelAll();
+                baritone_->customGoal().setGoalAndPath(std::make_shared<baritone::GoalBlock>(rule.actionPos));
+            } else if (rule.action == "flee" && nearestHostile) {
+                double dx = me.x - nearestHostile->x, dz = me.z - nearestHostile->z;
+                const double len = std::sqrt(dx * dx + dz * dz);
+                if (len < 0.01) {
+                    dx = 1.0;
+                    dz = 0.0;
+                } else {
+                    dx /= len;
+                    dz /= len;
+                }
+                const BlockPos target{static_cast<int>(std::floor(me.x + dx * 12.0)),
+                                      static_cast<int>(std::floor(me.y)), static_cast<int>(std::floor(me.z + dz * 12.0))};
+                cancelAll();
+                baritone_->customGoal().setGoalAndPath(std::make_shared<baritone::GoalBlock>(target));
+            } else if (rule.action == "deposit") {
+                cancelAll();
+                baritone_->storage().start(rule.actionLocation, rule.actionItem, rule.actionCount, false);
+            }
+        }
+        rule.wasTriggered = trig;
+    }
+}
+
+// ------------------------------------------------------------ pearlThrow
+
+namespace {
+// Ender-pearl ballistics (Minecraft throwable constants): fixed launch speed,
+// gravity per tick, air drag. The pitch is scanned against a small simulation
+// so the pearl lands on the target block top.
+constexpr double kPearlSpeed = 1.5, kPearlGravity = 0.03, kPearlDrag = 0.99;
+
+Rotation pearlAim(const Vec3d& eye, const Vec3d& aim, const Vec3d& playerVel, float yaw) {
+    const float directPitch = rotation_utils::calcRotationFromVec3d(eye, aim).pitch;
+    float bestPitch = directPitch, bestScore = 1e18;
+    for (float pitch = -85.f; pitch <= 85.f; pitch += 0.5f) {
+        const Vec3d dir = rotation_utils::calcLookDirection(Rotation{yaw, pitch});
+        Vec3d pos{eye.x + dir.x * 0.5, eye.y + dir.y * 0.5, eye.z + dir.z * 0.5};
+        Vec3d vel{dir.x * kPearlSpeed + playerVel.x * 0.25, dir.y * kPearlSpeed + playerVel.y * 0.25,
+                  dir.z * kPearlSpeed + playerVel.z * 0.25};
+        double err = 1e12;
+        for (int t = 0; t < 400; ++t) {
+            vel.y -= kPearlGravity;
+            vel.x *= kPearlDrag;
+            vel.y *= kPearlDrag;
+            vel.z *= kPearlDrag;
+            pos.x += vel.x;
+            pos.y += vel.y;
+            pos.z += vel.z;
+            if (pos.y <= aim.y) {
+                const double dx = pos.x - aim.x, dz = pos.z - aim.z;
+                err = dx * dx + dz * dz;
+                break;
+            }
+            if (pos.y < eye.y - 80.0) break;
+        }
+        const double score = err + 0.001 * std::abs(pitch - directPitch);  // tie-break toward the direct arc
+        if (score < bestScore) {
+            bestScore = score;
+            bestPitch = pitch;
+        }
+    }
+    return {yaw, bestPitch};
+}
+}  // namespace
+
+bool Bot::startPearlThrow(const BlockPos& target, std::string& error) {
+    if (pearlBusy_) {
+        error = "a pearl throw is already in progress";
+        return false;
+    }
+    if (!player_.valid()) {
+        error = "no player in a world";
+        return false;
+    }
+    if (player_.countItem("minecraft:ender_pearl") <= 0) {
+        error = "no ender pearls in your inventory";
+        return false;
+    }
+    if (auto snapshot = platform::WorldTracker::get().snapshot()) {
+        BlockStateInterface blocks(snapshot);
+        // fall-damage-aware landing: never pearl onto lava or fire (the teleport
+        // itself resets fall distance, so height alone is not a hazard)
+        const BlockProps atTarget = blocks.props(target.x, target.y, target.z);
+        const BlockProps belowTarget = blocks.props(target.x, target.y - 1, target.z);
+        if (atTarget.fluid == Fluid::Lava || belowTarget.fluid == Fluid::Lava || atTarget.type == BlockType::Fire) {
+            error = "refusing to pearl onto lava or fire";
+            return false;
+        }
+    }
+    pearlTarget_ = target;
+    pearlBusy_ = true;
+    pearlPhase_ = 0;
+    pearlStartedTick_ = ticks_;
+    pearlPrevSlot_ = pearlSlot_ = -1;
+    return true;
+}
+
+bool Bot::tickPearlThrow() {
+    if (!pearlBusy_) return false;
+    auto& player = player_;
+    const auto finish = [&] {
+        if (pearlPrevSlot_ >= 0 && pearlSlot_ >= 0 && player.valid() && player.selectedSlot() == pearlSlot_)
+            player.selectSlot(pearlPrevSlot_);
+        pearlBusy_ = false;
+        pearlPhase_ = 0;
+        pearlPrevSlot_ = pearlSlot_ = -1;
+    };
+    if (!player.valid()) {
+        finish();
+        return false;
+    }
+    if (ticks_ - pearlStartedTick_ > 300) {
+        chat::error(std::format("Pearl throw to {} timed out", pearlTarget_));
+        finish();
+        return false;
+    }
+    if (pearlPhase_ == 0) {  // prepare: bring a pearl into the hand
+        if (player.inventoryMovePending()) return true;
+        const int selected = player.selectedSlot();
+        if (player.hotbar(selected).name == "minecraft:ender_pearl") {
+            pearlPrevSlot_ = selected;
+            pearlSlot_ = selected;
+            pearlPhase_ = 1;
+            return true;
+        }
+        if (pearlPrevSlot_ < 0) pearlPrevSlot_ = selected;
+        for (int i = 0; i < 9; ++i) {
+            if (player.hotbar(i).name != "minecraft:ender_pearl") continue;
+            pearlSlot_ = i;
+            player.selectSlot(i);
+            pearlPhase_ = 1;
+            return true;
+        }
+        for (int i = 9; i < 36; ++i) {  // swap one up from the main inventory
+            if (player.hotbar(i).name != "minecraft:ender_pearl") continue;
+            pearlSlot_ = selected;
+            if (!player.swapSlots(i, selected)) {
+                chat::error("Pearl throw: could not bring a pearl to the hand");
+                finish();
+                return false;
+            }
+            return true;
+        }
+        chat::error("Pearl throw: no ender pearl found");
+        finish();
+        return false;
+    }
+    if (pearlPhase_ == 1) {  // aiming: turn to the ballistic solution, then throw
+        if (player.slotChangePending()) return true;
+        const Vec3d eye = player.eyePosition();
+        const Vec3d aim{pearlTarget_.x + 0.5, pearlTarget_.y + 1.0, pearlTarget_.z + 0.5};
+        const float yaw = rotation_utils::calcRotationFromVec3d(eye, aim, player.rotation()).yaw;
+        pearlWanted_ = pearlAim(eye, aim, player.velocity(), yaw);
+        look_.updateTarget(pearlWanted_, true, false, player.rotation());
+        const Rotation rot = player.rotation();
+        float dyaw = std::abs(rot.yaw - pearlWanted_.yaw);
+        while (dyaw > 180.f) dyaw -= 360.f;
+        if (ticks_ % 20 == 0)
+            logger::debug("pearl aim: rot {:.2f},{:.2f} wanted {:.2f},{:.2f} dyaw {:.2f} dpitch {:.2f} held {}",
+                          rot.yaw, rot.pitch, pearlWanted_.yaw, pearlWanted_.pitch, dyaw,
+                          std::abs(rot.pitch - pearlWanted_.pitch), player.hotbar(player.selectedSlot()).name);
+        if (dyaw < 1.0f && std::abs(rot.pitch - pearlWanted_.pitch) < 1.0f) {
+            releaseControl();  // stand still so the throw is not skewed by movement
+            pearlThrowPos_ = player.position();
+            if (player.useHeldItem()) {
+                pearlPhase_ = 2;
+                pearlStartedTick_ = ticks_;
+                logger::debug("pearl: thrown at {}, yaw {:.1f} pitch {:.1f}", pearlTarget_, pearlWanted_.yaw,
+                              pearlWanted_.pitch);
+            }
+        }
+        return true;
+    }
+    // phase 2: the teleport is a sudden position jump from the throw spot
+    const Vec3d pos = player.position();
+    const double jumped = (pos.x - pearlThrowPos_.x) * (pos.x - pearlThrowPos_.x) +
+                          (pos.z - pearlThrowPos_.z) * (pos.z - pearlThrowPos_.z);
+    if (jumped > 4.0) {
+        const double dx = pos.x - (pearlTarget_.x + 0.5), dz = pos.z - (pearlTarget_.z + 0.5);
+        const double err = std::sqrt(dx * dx + dz * dz);
+        chat::info(std::format("Pearl landed {:.1} blocks from {} at {},{},{}", err, pearlTarget_,
+                               static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y)),
+                               static_cast<int>(std::floor(pos.z))));
+        finish();
+        return false;
+    }
+    return true;
+}
+
+// ----------------------------------------------------------- riptideThrow
+
+namespace {
+// Riptide launch physics (player projectile motion): air gravity/drag, plus
+// damped gravity/drag while the simulated player is at/below the surface.
+constexpr double kRiptideSpeed = 2.4;
+
+Rotation riptideAim(const Vec3d& eye, const Vec3d& aim, float yaw, double surfaceY) {
+    const float directPitch = rotation_utils::calcRotationFromVec3d(eye, aim).pitch;
+    float bestPitch = directPitch, bestScore = 1e18;
+    for (float pitch = -85.f; pitch <= 85.f; pitch += 0.5f) {
+        const Vec3d dir = rotation_utils::calcLookDirection(Rotation{yaw, pitch});
+        Vec3d pos = eye;
+        Vec3d vel{dir.x * kRiptideSpeed, dir.y * kRiptideSpeed, dir.z * kRiptideSpeed};
+        double err = 1e12;
+        for (int t = 0; t < 400; ++t) {
+            const bool wet = pos.y <= surfaceY;
+            vel.y -= wet ? 0.02 : 0.08;
+            const double drag = wet ? 0.80 : 0.98;
+            vel.x *= drag;
+            vel.y *= drag;
+            vel.z *= drag;
+            pos.x += vel.x;
+            pos.y += vel.y;
+            pos.z += vel.z;
+            if (t > 5 && pos.y <= aim.y && vel.y < 0.0) {
+                const double dx = pos.x - aim.x, dz = pos.z - aim.z;
+                err = dx * dx + dz * dz;
+                break;
+            }
+            if (pos.y < aim.y - 20.0) break;
+        }
+        const double score = err + 0.001 * std::abs(pitch - directPitch);
+        if (score < bestScore) {
+            bestScore = score;
+            bestPitch = pitch;
+        }
+    }
+    return {yaw, bestPitch};
+}
+
+bool hasRiptide(const HotbarStack& s) {
+    if (s.name != "minecraft:trident") return false;
+    return std::ranges::any_of(s.enchantments, [](const auto& e) { return e.first == 30; });
+}
+}  // namespace
+
+bool Bot::startRiptideThrow(const BlockPos& target, std::string& error) {
+    if (riptideBusy_ || pearlBusy_) {
+        error = "a throw is already in progress";
+        return false;
+    }
+    if (!player_.valid()) {
+        error = "no player in a world";
+        return false;
+    }
+    // Enchantment storage varies (legacy ench tag vs 1.26 components, which
+    // this reader cannot see), so any trident is accepted here; the game only
+    // launches when Riptide is actually on it, and the throw aborts early
+    // when no boost happens.
+    bool found = false;
+    for (int i = 0; i < 36 && !found; ++i) found = player_.hotbar(i).name == "minecraft:trident";
+    if (!found) {
+        error = "no trident in your inventory (it needs the Riptide enchantment)";
+        return false;
+    }
+    if (!player_.isInWater()) {
+        error = "riptide requires being in water";
+        return false;
+    }
+    if (auto snapshot = platform::WorldTracker::get().snapshot()) {
+        BlockStateInterface blocks(snapshot);
+        const BlockProps atTarget = blocks.props(target.x, target.y, target.z);
+        const BlockProps belowTarget = blocks.props(target.x, target.y - 1, target.z);
+        if (atTarget.fluid == Fluid::Lava || belowTarget.fluid == Fluid::Lava || atTarget.type == BlockType::Fire) {
+            error = "refusing to riptide onto lava or fire";
+            return false;
+        }
+    }
+    riptideTarget_ = target;
+    riptideBusy_ = true;
+    riptidePhase_ = 0;
+    riptideStartedTick_ = ticks_;
+    riptidePrevSlot_ = riptideSlot_ = -1;
+    return true;
+}
+
+bool Bot::tickRiptideThrow() {
+    if (!riptideBusy_) return false;
+    auto& player = player_;
+    const auto finish = [&] {
+        player.holdUseItem(false);
+        if (riptidePrevSlot_ >= 0 && riptideSlot_ >= 0 && player.valid() && player.selectedSlot() == riptideSlot_)
+            player.selectSlot(riptidePrevSlot_);
+        riptideBusy_ = false;
+        riptidePhase_ = 0;
+        riptideChargeTick_ = 0;
+        riptidePrevSlot_ = riptideSlot_ = -1;
+    };
+    if (!player.valid()) {
+        finish();
+        return false;
+    }
+    if (ticks_ - riptideStartedTick_ > 300) {
+        const Vec3d pos = player.position();
+        const double dx = pos.x - riptideThrowPos_.x, dz = pos.z - riptideThrowPos_.z;
+        chat::error(std::format("Riptide to {} timed out (moved {:.1} blocks)", riptideTarget_,
+                                std::sqrt(dx * dx + dz * dz)));
+        finish();
+        return false;
+    }
+    if (riptidePhase_ == 0) {  // prepare: bring a trident into the hand (prefer a detected Riptide one)
+        if (player.inventoryMovePending()) return true;
+        const int selected = player.selectedSlot();
+        const auto isTrident = [](const HotbarStack& s) { return s.name == "minecraft:trident"; };
+        if (isTrident(player.hotbar(selected))) {
+            riptidePrevSlot_ = selected;
+            riptideSlot_ = selected;
+            riptidePhase_ = 1;
+            return true;
+        }
+        if (riptidePrevSlot_ < 0) riptidePrevSlot_ = selected;
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < 9; ++i) {
+                const HotbarStack s = player.hotbar(i);
+                if (!isTrident(s) || (pass == 0 && !hasRiptide(s))) continue;
+                riptideSlot_ = i;
+                player.selectSlot(i);
+                riptidePhase_ = 1;
+                return true;
+            }
+        for (int i = 9; i < 36; ++i) {
+            if (!isTrident(player.hotbar(i))) continue;
+            riptideSlot_ = selected;
+            if (!player.swapSlots(i, selected)) {
+                chat::error("Riptide: could not bring the trident to the hand");
+                finish();
+                return false;
+            }
+            return true;
+        }
+        chat::error("Riptide: no riptide trident found");
+        finish();
+        return false;
+    }
+    if (riptidePhase_ == 1) {  // aiming
+        if (!player.isInWater()) {
+            chat::error("Riptide aborted: no longer in water");
+            finish();
+            return false;
+        }
+        if (player.slotChangePending()) return true;
+        const Vec3d eye = player.eyePosition();
+        const Vec3d aim{riptideTarget_.x + 0.5, riptideTarget_.y + 1.0, riptideTarget_.z + 0.5};
+        const float yaw = rotation_utils::calcRotationFromVec3d(eye, aim, player.rotation()).yaw;
+        const Rotation wanted = riptideAim(eye, aim, yaw, eye.y);
+        look_.updateTarget(wanted, true, false, player.rotation());
+        const Rotation rot = player.rotation();
+        float dyaw = std::abs(rot.yaw - wanted.yaw);
+        while (dyaw > 180.f) dyaw -= 360.f;
+        if (dyaw < 1.0f && std::abs(rot.pitch - wanted.pitch) < 1.0f) {
+            // Riptide charges like a bow: hold use for a few ticks, launches on release.
+            if (riptideChargeTick_ == 0) {
+                releaseControl();
+                riptideThrowPos_ = player.position();
+                riptideChargeTick_ = ticks_;
+            }
+            player.holdUseItem(true);
+            if (ticks_ - riptideChargeTick_ >= 10) {
+                player.holdUseItem(false);
+                riptidePhase_ = 2;
+                riptideStartedTick_ = ticks_;
+                riptideChargeTick_ = 0;
+                logger::debug("riptide: launched at {}, yaw {:.1f} pitch {:.1f}", riptideTarget_, wanted.yaw,
+                              wanted.pitch);
+            }
+        }
+        return true;
+    }
+    // phase 2: wait for the boost, then for the landing to settle
+    if (ticks_ - riptideStartedTick_ > 20) {
+        const Vec3d p = player.position();
+        const double mx = p.x - riptideThrowPos_.x, mz = p.z - riptideThrowPos_.z;
+        if (mx * mx + mz * mz < 1.0) {
+            chat::error("Riptide produced no boost (trident without Riptide, or no longer in water)");
+            finish();
+            return false;
+        }
+    }
+    const Vec3d vel = player.velocity();
+    const double speed2 = vel.x * vel.x + vel.y * vel.y + vel.z * vel.z;
+    const Vec3d pos = player.position();
+    const double dx = pos.x - riptideThrowPos_.x, dz = pos.z - riptideThrowPos_.z;
+    const double moved = std::sqrt(dx * dx + dz * dz);
+    if (speed2 > 4.0) return true;  // still flying from the boost
+    if (moved > 3.0 && (player.onGround() || speed2 < 0.09)) {
+        const double tx = pos.x - (riptideTarget_.x + 0.5), tz = pos.z - (riptideTarget_.z + 0.5);
+        chat::info(std::format("Riptide traveled {:.1} blocks, landed {:.1} blocks from {} at {},{},{}",
+                               moved, std::sqrt(tx * tx + tz * tz), riptideTarget_,
+                               static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y)),
+                               static_cast<int>(std::floor(pos.z))));
+        finish();
+        return false;
+    }
     return true;
 }
 
@@ -318,7 +1364,62 @@ void Bot::resetAutoFeatures() {
         if (eatPrevSlot_ >= 0 && player_.valid() && player_.selectedSlot() == eatSlot_)
             player_.selectSlot(eatPrevSlot_);
         eating_ = false;
+        eatForced_ = false;
         eatPrevSlot_ = eatSlot_ = -1;
+    }
+    for (auto& rule : rules_) rule.wasTriggered = false;
+    totemCooldownUntil_ = 0;
+    if (effectBusy_) {
+        player_.holdUseItem(false);
+        if (effectPrevSlot_ >= 0 && player_.valid() && player_.selectedSlot() == effectSlot_)
+            player_.selectSlot(effectPrevSlot_);
+        effectBusy_ = false;
+        effectPrevSlot_ = effectSlot_ = -1;
+    }
+    effectCooldownUntil_ = 0;
+    if (equipBusy_) {
+        if (equipPrevSlot_ >= 0 && equipHandSlot_ >= 0 && player_.valid() &&
+            player_.selectedSlot() == equipHandSlot_)
+            player_.selectSlot(equipPrevSlot_);
+        equipBusy_ = false;
+        equipPhase_ = 0;
+        equipArmorSlot_ = equipHandSlot_ = equipPrevSlot_ = -1;
+    }
+    equipCooldownUntil_ = 0;
+    if (shieldBlocking_) {
+        player_.holdUseItem(false);
+        if (!shieldOffhand_ && shieldPrevSlot_ >= 0 && shieldSlot_ >= 0 && player_.valid() &&
+            player_.selectedSlot() == shieldSlot_)
+            player_.selectSlot(shieldPrevSlot_);
+        shieldBlocking_ = false;
+        shieldOffhand_ = false;
+        shieldSlot_ = shieldPrevSlot_ = -1;
+    }
+    shieldOverride_ = false;
+    shieldPrevPos_.clear();
+    if (escapeKind_) {
+        if (escapeKind_ == 3) player_.stopBreaking();
+        releaseControl();
+        if (escapePrevSlot_ >= 0 && escapeSlot_ >= 0 && player_.valid() && player_.selectedSlot() == escapeSlot_)
+            player_.selectSlot(escapePrevSlot_);
+        escapeKind_ = 0;
+        escapePrevSlot_ = escapeSlot_ = -1;
+    }
+    submergedTicks_ = 0;
+    escapeCooldownUntil_ = 0;
+    if (pearlBusy_) {
+        if (pearlPrevSlot_ >= 0 && pearlSlot_ >= 0 && player_.valid() && player_.selectedSlot() == pearlSlot_)
+            player_.selectSlot(pearlPrevSlot_);
+        pearlBusy_ = false;
+        pearlPhase_ = 0;
+        pearlPrevSlot_ = pearlSlot_ = -1;
+    }
+    if (riptideBusy_) {
+        if (riptidePrevSlot_ >= 0 && riptideSlot_ >= 0 && player_.valid() && player_.selectedSlot() == riptideSlot_)
+            player_.selectSlot(riptidePrevSlot_);
+        riptideBusy_ = false;
+        riptidePhase_ = 0;
+        riptidePrevSlot_ = riptideSlot_ = -1;
     }
     resetClutch(true);
     lookingHud_.update(L"", {0, 0, 0, 0}, false, 0, 0, 1.0);
@@ -336,6 +1437,25 @@ std::string Bot::autoDiagText() {
                            tool.userOverride ? " (you changed slot; leaving it alone)" : "");
     else
         out += "  not switching right now\n";
+    out += std::format("Auto effects: {} (fire resistance {}, water breathing {}, night vision {}, poison {})\n",
+                       settings.autoEffects ? "on" : "off",
+                       player_.valid() ? player_.effectAmplifier("fire_resistance") : -1,
+                       player_.valid() ? player_.effectAmplifier("water_breathing") : -1,
+                       player_.valid() ? player_.effectAmplifier("night_vision") : -1,
+                       player_.valid() ? player_.effectAmplifier("poison") : -1);
+    out += std::format("Auto equip: {} (worn: {}, {}, {}, {})\n", settings.autoEquip ? "on" : "off",
+                       player_.valid() ? player_.armor(0).name : std::string("?"),
+                       player_.valid() ? player_.armor(1).name : std::string("?"),
+                       player_.valid() ? player_.armor(2).name : std::string("?"),
+                       player_.valid() ? player_.armor(3).name : std::string("?"));
+    out += std::format("Rules: {} ({} rule(s))\n", rulesEnabled_ ? "on" : "off", rules_.size());
+    out += std::format("Emergency escape: {} (hazard {})\n", settings.emergencyEscape ? "on" : "off",
+                       escapeKind_ ? escapeHazard_ : std::string{"none"});
+    out += std::format("Shield assist: {} ({}, offhand {})\n", settings.shieldAssist ? "on" : "off",
+                       shieldBlocking_ ? std::format("blocking against {}", shieldThreat_) : std::string{"lowered"},
+                       player_.valid() ? player_.offhand().name : std::string("?"));
+    out += std::format("Auto totem: {} (offhand {})\n", settings.autoTotem ? "on" : "off",
+                       player_.valid() ? player_.offhand().name : std::string("?"));
     out += std::format("Auto eat: {} below {} (food {}{})\n", settings.autoEat ? "on" : "off", settings.autoEatBelow,
                        player_.valid() ? player_.foodLevel() : -1,
                        eating_ ? std::format(", eating from slot {}", eatSlot_) : "");

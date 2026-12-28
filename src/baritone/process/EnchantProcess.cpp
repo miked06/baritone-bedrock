@@ -27,6 +27,7 @@ void EnchantProcess::start(BlockPos station, int itemSlot, int lapisSlot, int op
     option_ = option;
     lapisCount_ = option;
     ticks_ = phaseTicks_ = 0;
+    optionsHeld_ = false;
     next(Phase::Open);
     active_ = true;
     succeeded_ = false;
@@ -38,6 +39,10 @@ void EnchantProcess::start(BlockPos station, int itemSlot, int lapisSlot, int op
 bool EnchantProcess::isActive() { return active_ && !baritone_.pauser().paused(); }
 
 void EnchantProcess::onLostControl() {
+    if (optionsHeld_) {
+        baritone_.player().setEnchantOptionHold(false);
+        optionsHeld_ = false;
+    }
     if (active_) baritone_.player().closeOwnedContainer();
     active_ = false;
 }
@@ -147,6 +152,12 @@ std::optional<PathingCommand> EnchantProcess::onTick(bool failed, bool safe) {
         const int expected = lapisPhase ? lapisCount_ : 1;
         const std::string& expectedName = lapisPhase ? lapis_.name : item_.name;
         if (current->stack.count != expected || current->stack.name != expectedName) return pause;
+        if (lapisPhase) {
+            // Arm the recalculateOptions guard: the server's EnchantOptions
+            // packet fills the model next, and the guard makes every
+            // recalculation preserve that list until we consume it.
+            optionsHeld_ = player.setEnchantOptionHold(true);
+        }
         next(lapisPhase ? Phase::Choose : Phase::Lapis);
         return pause;
     }
@@ -162,7 +173,10 @@ std::optional<PathingCommand> EnchantProcess::onTick(bool failed, bool safe) {
             return fail("Inventory or enchanting input changed before submission");
         bool sent = false;
         try {
-            sent = player.transferContainerItem({"player", slotIndex, true, current}, target, lapisPhase ? lapisCount_ : 1);
+            // Screen-path deposit (handlePlaceAll tap): a raw transfer makes
+            // the server accept the item but never generate its EnchantOptions
+            // list, so the option choice below would have nothing to pick.
+            sent = player.tapEnchantDeposit(slotIndex, target.collection, lapisPhase ? lapisCount_ : 1);
         } catch (const std::exception&) {
             sent = false;
         }
@@ -172,13 +186,24 @@ std::optional<PathingCommand> EnchantProcess::onTick(bool failed, bool safe) {
     }
     if (phase_ == Phase::Choose) {
         if (player.enchantState() == TransferState::Rejected) return fail(player.enchantError());
-        if (phaseTicks_ < 20 || phaseTicks_ % 20 != 0) return pause;  // retry the native call about once a second
-        if (!player.performEnchant(option_)) {
-            if (phaseTicks_ > 200)
+        // Poll the server-provided option list every tick: the bot tick runs
+        // before the screen tick inside the level tick, so acting the moment
+        // the EnchantOptions packet has filled the model wins the race
+        // against the screen tick's recalculation, which would clear it.
+        // (Holding the recalculation guard bytes across ticks crashes the
+        // game; a locally recomputed list is refused by the server.)
+        if (player.enchantOptionCount() >= option_) {
+            if (optionsHeld_) {
+                player.setEnchantOptionHold(false);
+                optionsHeld_ = false;
+            }
+            if (!player.performEnchant(option_))
                 return fail("The enchanting table produced no enchantment request (the option may lack lapis or XP). Slots: " + slotListing());
+            next(Phase::Result);
             return pause;
         }
-        next(Phase::Result);
+        if (phaseTicks_ > 200)
+            return fail("The enchanting table never offered the requested option (server options packet not received); inspect lapis, XP level and bookshelves. Slots: " + slotListing());
         return pause;
     }
     if (phase_ == Phase::Result) {

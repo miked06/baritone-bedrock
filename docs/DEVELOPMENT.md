@@ -122,12 +122,20 @@ Windows package `1.26.7101.0`. All 27 signatures still match uniquely; only the
 fixed references moved (controller tables `+0x28230`, their handlers `+0x25A30`).
 Crafting table `0x105F61C0`, anvil `0x105F4CB0`, grindstone `0x105F56D0`, scene
 pop `0xEF7920`, canonical empty stack `0x13A0E600` with `ItemStack` table
-`0x1029F550`. `profilecheck.py` passes 11/11. Two runtime-resolved layouts:
+`0x1029F550`. `profilecheck.py` passes 14/14 (including the enchanting table
+`0x105F55B0` with `enchantResult` `0x7E22850`, `recalculateOptions` `0x7E7B940`
+and refresh wrapper `0x7E35FC0`). Two runtime-resolved layouts:
 the hit result is read through the getter at `Level` vtable `0x14F` (its member
 offset is decoded from the getter body: `+0x1F0` on 26.70, `+0x1E8` on 26.71),
 and the world save id is found by trying `Level+0x260` then `Level+0x258`
 against the local save folders (the matched offset is cached). The
-inventory-key handler and recipe-book select replay remain unported.
+inventory-key handler (`0x20FEBF0`) and recipe-book select replay (`0x66E3360`)
+were relocated in `1.26.7101.0` by masked-pattern matching against their 26.65
+bodies (see `docs/NATIVE_MODULE_NOTES.md`); live validation of recipe-book
+crafting and main-inventory swaps through the opened inventory is still pending.
+`#unload` no longer frees the DLL image: it stops the bot and removes the hooks
+but stays mapped (restart the game for a new build), which avoids the
+intermittent process-exit crashes observed with hard unloading.
 
 ## Reverse engineering notes (26.65)
 
@@ -249,6 +257,7 @@ Things that are not obvious and cost time to find:
 - `MovementAbilitiesComponent` +4 bit 0: creative flying.
 - `FallFlyTicksComponent`: ticks of elytra gliding; it can remain a moment after landing.
 - `ActorEquipmentComponent`: `unique_ptr<SimpleContainer>` hand (container type 19) then armor (18); armor slots 0 head, 1 chest, 2 legs, 3 feet. `Container::getItem` has the same vtable index as the inventory's.
+- `ActorDefinitionIdentifierComponent`: on 26.71 the game element is 8 bytes larger than the published field layout (trailing qword after `canonicalName`). Our mirror struct carries that qword; without it EnTT element pointers drift 8 bytes per index and identifier strings read empty for most actors.
 - `AttributesComponent`: a flat map — `vector<uint32>` ids, then `vector<AttributeInstance>` (0x88 bytes). An instance points to its `Attribute` (name in a `HashedString` at +8) and holds `{min, max, value}` defaults at +0x68 and current values at +0x74.
 - `MobEffectsComponent`: `vector<MobEffectInstance>` indexed by effect id (0x90 bytes): +0 id, +4 duration, +0x20 amplifier.
 

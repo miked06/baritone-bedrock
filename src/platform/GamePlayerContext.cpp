@@ -158,6 +158,12 @@ baritone::HotbarStack GamePlayerContext::hotbar(int slot) const {
     return describe(inv->getItem(slot));
 }
 
+baritone::HotbarStack GamePlayerContext::offhand() const {
+    if (!player_) return {};
+    auto* hand = player_->handContainer();
+    return hand ? describe(hand->getItem(1)) : baritone::HotbarStack{};
+}
+
 baritone::HotbarStack GamePlayerContext::armor(int slot) const {
     if (!player_ || slot < 0 || slot > 3) return {};
     auto* armor = player_->armorContainer();
@@ -217,6 +223,8 @@ baritone::HotbarStack describe(const sdk::ItemStack* stack, bool transferDetails
     if (!stack || stack->empty()) return out;
     out.name = stack->item()->name();
     out.count = stack->count();
+    if (out.name == "minecraft:potion" || out.name == "minecraft:splash_potion" || out.name == "minecraft:lingering_potion")
+        out.potionData = stack->potionData();
     if (transferDetails) {
         out.maxStackSize = stack->maxStackSize();
         out.stackKey = stack->plainStackKey();
@@ -237,6 +245,7 @@ baritone::HotbarStack describe(const sdk::ItemStack* stack, bool transferDetails
             if (id == 16) out.silkTouch = lvl > 0;
             if (id == 25) out.frostWalker = lvl;
             if (id == 7) out.depthStrider = lvl;
+            if (id == 26) out.mending = lvl > 0;
         }
     }
     return out;
@@ -255,16 +264,28 @@ bool GamePlayerContext::isFlying() const {
     return player_ && player_->isFlying();
 }
 
+namespace {
+// Bedrock effect ids by name.
+constexpr std::pair<std::string_view, uint32_t> effectIds[] = {
+    {"speed", 1}, {"slowness", 2}, {"haste", 3}, {"mining_fatigue", 4}, {"strength", 5},
+    {"jump_boost", 8}, {"nausea", 9}, {"resistance", 11}, {"fire_resistance", 12},
+    {"water_breathing", 13}, {"invisibility", 14}, {"blindness", 15}, {"night_vision", 16},
+    {"hunger", 17}, {"weakness", 18}, {"poison", 19}, {"wither", 20}, {"fatal_poison", 25},
+    {"levitation", 24}, {"conduit_power", 26}, {"slow_falling", 27},
+};
+}  // namespace
+
 int GamePlayerContext::effectAmplifier(std::string_view effect) const {
-    // Bedrock effect ids
-    static constexpr std::pair<std::string_view, uint32_t> ids[] = {
-        {"speed", 1}, {"slowness", 2}, {"haste", 3}, {"mining_fatigue", 4}, {"strength", 5},
-        {"jump_boost", 8}, {"water_breathing", 13}, {"invisibility", 14}, {"night_vision", 16},
-        {"levitation", 24}, {"conduit_power", 26}, {"slow_falling", 27},
-    };
     if (!player_) return -1;
-    for (auto [name, id] : ids)
+    for (auto [name, id] : effectIds)
         if (name == effect) return player_->effectAmplifier(id);
+    return -1;
+}
+
+int GamePlayerContext::effectDuration(std::string_view effect) const {
+    if (!player_) return -1;
+    for (auto [name, id] : effectIds)
+        if (name == effect) return player_->effectDurationTicks(id);
     return -1;
 }
 
@@ -356,8 +377,16 @@ bool GamePlayerContext::inventoryMove(int slotA, int slotB, int count) {
         // 26.60: the server only exposes InventoryContainer while its screen is open.
         // Use the normal open/close flow; never pretend a refused move succeeded locally.
         openingMove_ = OpeningMove{slotA, slotB, tick_, count};
-        if (isCreative()) creativeInventoryPending_ = true;
-        else player_->openInventory();
+        // isCreative() misses GameType::Default (5): in a creative-default
+        // world the survival open below never produces a container manager.
+        // advanceInventoryOpen retries with the other path on timeout.
+        if (isCreative()) {
+            openingMove_->triedCreative = true;
+            creativeInventoryPending_ = true;
+        } else {
+            openingMove_->triedSurvival = true;
+            player_->openInventory();
+        }
         return true;
     }
     auto snapshot=sdk::snapshotContainerTransfer(*player_,sdk::inventorySlotRef(slotA),sdk::inventorySlotRef(slotB));
@@ -385,6 +414,23 @@ void GamePlayerContext::advanceInventoryOpen() {
         if (id) { Move pending{id,move.slotA,move.slotB,tick_}; pending.snapshot=std::move(snapshot); pending.count=move.count; pending.fromCount=fromCount; pending.toCount=toCount; moves_.push_back(std::move(pending)); }
         else closeOwnedInventory();
     } else if (tick_ - move.started > 100) {
+        // The chosen open path produced no container manager (e.g.
+        // GameType::Default players routed down the wrong branch): retry
+        // once with the other path before cancelling the move.
+        if (!openingMove_->triedCreative) {
+            openingMove_->triedCreative = true;
+            openingMove_->started = tick_;
+            creativeInventoryPending_ = true;
+            logger::debug("Inventory screen did not open via survival path; retrying via creative path");
+            return;
+        }
+        if (!openingMove_->triedSurvival) {
+            openingMove_->triedSurvival = true;
+            openingMove_->started = tick_;
+            player_->openInventory();
+            logger::debug("Inventory screen did not open via creative path; retrying via survival path");
+            return;
+        }
         openingMove_.reset();
         logger::warn("Inventory screen did not open; move cancelled");
     }
@@ -411,6 +457,7 @@ void GamePlayerContext::onItemStackResponse(int requestId, int result, const voi
     if (craft_ && craft_->responses.contains(requestId)) craft_->responses[requestId]=result;
     if (repair_ && repair_->responses.contains(requestId)) repair_->responses[requestId]=result;
     if (enchant_ && enchant_->responses.contains(requestId)) enchant_->responses[requestId]=result;
+    if (trade_ && trade_->responses.contains(requestId)) trade_->responses[requestId]=result;
     if (transfer_ && transfer_->id == requestId) {
         transfer_->result = result;
         if (result == 0) transfer_->receipt = sdk::containerTransferReceipt(response, transfer_->source, transfer_->target);
@@ -479,12 +526,15 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
         transferError_ = "Container out of reach";
         return false;
     }
-    const auto* block = region_->getBlock(toSdk(pos)); if (!block) return false;
+    const auto* block = region_->getBlock(toSdk(pos));
+    if (!block) return false;
     const auto name = block->serializationId().string("name").value_or("");
     if (name != "minecraft:chest" && name != "minecraft:trapped_chest" && name != "minecraft:barrel" && name.find("shulker_box") == std::string::npos &&
         name != "minecraft:furnace" && name != "minecraft:lit_furnace" && name != "minecraft:crafting_table" &&
         name != "minecraft:blast_furnace" && name != "minecraft:lit_blast_furnace" && name != "minecraft:smoker" && name != "minecraft:lit_smoker" &&
         name != "minecraft:anvil" && name != "minecraft:chipped_anvil" && name != "minecraft:damaged_anvil" && name != "minecraft:grindstone" &&
+        name != "minecraft:smithing_table" && name != "minecraft:stonecutter" && name != "minecraft:stonecutter_block" &&
+        name != "minecraft:loom" && name != "minecraft:cartography_table" && name != "minecraft:brewing_stand" &&
         name != "minecraft:enchanting_table") {
         transferError_ = "The registered block is not a supported container or workstation"; return false;
     }
@@ -508,7 +558,24 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
             if (hit && hit->pos == pos) break;
         }
     }
-    if (!hit || hit->pos != pos) { transferError_ = "No line of sight to the container"; return false; }
+    if (!hit || hit->pos != pos) {
+        // Anvil shapes are non-colliding for the classifier, so rays pass
+        // through them to the block underneath: a hit in the anvil column
+        // (the anvil itself or the block below) still identifies it — open
+        // it directly on its top face. Low workstations (smithing table) have
+        // the same thin-collision miss, so they share the fallback.
+        const bool anvilLike = name.find("anvil") != std::string::npos || name == "minecraft:smithing_table";
+        bool throughAnvil = false;
+        if (anvilLike) {
+            aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), {target.x, pos.y + 1.0, target.z}, rotation());
+            hit = baritone::rayTrace(blocks, eyePosition(), aim, blockReachDistance());
+            throughAnvil = hit && hit->pos.x == pos.x && hit->pos.z == pos.z && (hit->pos.y == pos.y || hit->pos.y == pos.y - 1);
+        }
+        if (!throughAnvil) { transferError_ = "No line of sight to the container"; return false; }
+        player_->gameMode()->buildBlock(toSdk(pos), sdk::Face::Up);
+        containerOpening_ = std::pair{pos, tick_}; containerClosing_ = false; transferError_.clear();
+        return true;
+    }
     player_->gameMode()->buildBlock(toSdk(pos), static_cast<sdk::Face>(hit->face));
     containerOpening_ = std::pair{pos, tick_}; containerClosing_ = false; transferError_.clear();
     return true;
@@ -548,11 +615,19 @@ std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
         static std::set<std::string> loggedViews;
         if (loggedViews.insert(view.name + "#" + std::to_string(view.networkName)).second)
             logger::debug("Container view: {} network {} slots {}", view.name, view.networkName, view.size);
-        if (view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
+        // Distinct smithing/loom collections share network ids with other
+        // screens' views: admit them by name even when another screen's view
+        // with the same network id was processed first (dedup is per slot ref).
+        const bool isSmithingView = view.name.starts_with("smithing_table_") || view.name.starts_with("loom_") ||
+                                    view.name.starts_with("brewing_") || view.name.starts_with("cartography_");
+        if (!isSmithingView &&
+            view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
             view.networkName != 24 && view.networkName != 25 && view.networkName != 26 && view.networkName != 45 && view.networkName != 46 &&
             view.networkName != 22 && view.networkName != 23 && view.networkName != 31 && view.networkName != 32 && view.networkName != 33 &&
             view.networkName != 47 && view.networkName != 48 && view.networkName != 49 &&
-            view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52) continue;
+            view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52 &&
+            view.networkName != 3 && view.networkName != 4 && view.networkName != 5 && view.networkName != 61 &&
+            view.networkName != 53 && view.networkName != 54) continue;  // stonecutter input(53)/result(54)
         for (int i = 0; i < view.size; ++i) {
             auto ref = sdk::containerSlotRef(*player_, view.name, i);
             uint32_t dynamic = 0; std::memcpy(&dynamic, ref.name.data() + 4, sizeof(dynamic));
@@ -581,6 +656,7 @@ std::vector<baritone::RecipeOption> GamePlayerContext::recipes(std::string_view 
     if (player_) for (auto& r:sdk::visibleRecipes(*player_,item)) result.push_back({std::move(r.collection),std::move(r.item),r.slot,r.count});
     return result;
 }
+bool GamePlayerContext::selectRecipeTab(int tab) { return player_ && sdk::selectRecipeTab(*player_, tab); }
 bool GamePlayerContext::craftRecipe(const baritone::RecipeOption& recipe) {
     if (!containerOpen() || inventoryMovePending()) return false;
     Craft pending;
@@ -627,6 +703,261 @@ bool GamePlayerContext::takeRepairOutput(const baritone::RepairPreview& expected
     if (ids.empty()) { repairError_ = "The workstation produced no normal repair request; inspect its inputs and XP cost"; return false; }
     for (int id : ids) pending.responses.emplace(id, -1);
     repair_ = std::move(pending); repairState_ = baritone::TransferState::Pending; repairError_.clear(); return true;
+}
+int GamePlayerContext::enchantOptionCount() { return player_ ? sdk::enchantOptionCount(*player_) : -1; }
+bool GamePlayerContext::setEnchantOptionHold(bool hold) { return player_ && sdk::setEnchantOptionsHold(*player_, hold); }
+bool GamePlayerContext::tapEnchantDeposit(int inventorySlot, const std::string& dstCollection, int count) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 || count < 1)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to)) || count > from->count()) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::enchantTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                            inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                            dstCollection, 0, count);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::tapSmithDeposit(int inventorySlot, const std::string& dstCollection, int count, int dstIndex) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 || count < 1)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, dstIndex);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to)) || count > from->count()) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::smithingTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                            inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                            dstCollection, dstIndex, count);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::tapStonecutterDeposit(int inventorySlot, const std::string& dstCollection) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::stonecutterTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                                inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                                dstCollection, 0, 1);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::selectStonecutterRecipe(const std::string& outputItem) {
+    return player_ && sdk::selectStonecutterRecipe(*player_, outputItem);
+}
+baritone::HotbarStack GamePlayerContext::stonecutterPreview() {
+    if (!player_ || !ownedContainerReady()) return {};
+    return describe(sdk::stonecutterPreviewStack(*player_), true);
+}
+bool GamePlayerContext::tapCartoDeposit(int inventorySlot, const std::string& dstCollection) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::cartoTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                          inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                          dstCollection, 0, 1);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+baritone::HotbarStack GamePlayerContext::cartographyPreview() {
+    if (!player_ || !ownedContainerReady()) return {};
+    return describe(sdk::cartographyPreviewStack(*player_), true);
+}
+bool GamePlayerContext::cartographyTake(int inventorySlot) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    if (!hotbar(inventorySlot).empty()) return false;
+    const auto ids = sdk::cartographyTake(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                          inventorySlot < 9 ? inventorySlot : inventorySlot - 9);
+    return !ids.empty();
+}
+bool GamePlayerContext::stonecutterTake(int inventorySlot) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    if (!hotbar(inventorySlot).empty()) return false;
+    const auto ids = sdk::stonecutterTake(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                          inventorySlot < 9 ? inventorySlot : inventorySlot - 9);
+    return !ids.empty();
+}
+bool GamePlayerContext::tapLoomDeposit(int inventorySlot, const std::string& dstCollection) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::loomTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                         inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                         dstCollection, 0, 1);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::selectLoomPattern(int patternId) {
+    return player_ && sdk::selectLoomPattern(*player_, patternId);
+}
+baritone::HotbarStack GamePlayerContext::smithPreview() {
+    if (!player_ || !ownedContainerReady()) return {};
+    return describe(sdk::smithPreviewStack(*player_), true);
+}
+bool GamePlayerContext::smithTake(int inventorySlot) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    if (!hotbar(inventorySlot).empty()) return false;
+    const auto ids = sdk::smithTake(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                    inventorySlot < 9 ? inventorySlot : inventorySlot - 9);
+    return !ids.empty();
+}
+baritone::HotbarStack GamePlayerContext::loomPreview() {
+    if (!player_ || !ownedContainerReady()) return {};
+    return describe(sdk::loomPreviewStack(*player_), true);
+}
+bool GamePlayerContext::tapBrewDeposit(int inventorySlot, const std::string& dstCollection, int dstIndex) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 ||
+        dstIndex < 0)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, dstIndex);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::brewTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                         inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                         dstCollection, dstIndex, 1);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::loomTake(int inventorySlot) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36)
+        return false;
+    if (!hotbar(inventorySlot).empty()) return false;
+    const auto ids = sdk::loomTake(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                   inventorySlot < 9 ? inventorySlot : inventorySlot - 9);
+    return !ids.empty();
+}
+bool GamePlayerContext::moveToOffhand(int inventorySlot) {
+    if (!player_ || inventorySlot < 0 || inventorySlot >= 36) return false;
+    if (offhandMove_ == OffhandMove::Sending) {
+        if (transferState_ == baritone::TransferState::Accepted) {
+            player_->closeInventory();
+            offhandMove_ = OffhandMove::Idle;
+            return true;
+        }
+        if (transferState_ == baritone::TransferState::Rejected || tick_ - offhandMoveTick_ > 200) {
+            player_->closeInventory();
+            offhandMove_ = OffhandMove::Idle;
+            return false;
+        }
+        return true;  // in progress
+    }
+    if (offhandMove_ == OffhandMove::Opening) {
+        if (tick_ - offhandMoveTick_ > 100) {
+            offhandMove_ = OffhandMove::Idle;
+            return false;
+        }
+        if (!containerOpen()) return true;
+        offhandMove_ = OffhandMove::Idle;  // fall through to the send below
+    }
+    if (inventoryMovePending() || slotChangePending()) return true;  // busy elsewhere; retry next tick
+    if (!containerOpen()) {
+        player_->openInventory();
+        offhandMove_ = OffhandMove::Opening;
+        offhandMoveTick_ = tick_;
+        return true;
+    }
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, "offhand_items", 0);
+    b.slot = 1;  // network slot may differ from the model slot (shared-UI numbering)
+    auto* from = sdk::containerItem(*player_, a);
+    auto* to = sdk::containerItem(*player_, b);
+    if (!from || from->empty() || (to && !to->empty() && !from->mergeCompatible(*to))) return false;
+    int before = from->count(), after = to ? to->count() : 0;
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    int id = sdk::sendContainerTransfer(*player_, a, b, 1);
+    if (!id) return false;
+    Transfer transfer; transfer.id = id; transfer.count = 1; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear();
+    offhandMove_ = OffhandMove::Sending;
+    offhandMoveTick_ = tick_;
+    return true;
+}
+
+bool GamePlayerContext::selectTradeOffer(const std::string& item, int& tier, int& index, int& buyCount) {
+    tier = index = -1; buyCount = 0;
+    if (!player_) return false;
+    sdk::TradeOfferInfo offer;
+    if (!sdk::findTradeOffer(*player_, item, offer)) return false;
+    if (!sdk::selectTradeOffer(*player_, offer.tier, offer.index)) return false;
+    tier = offer.tier; index = offer.index; buyCount = offer.buyACount > 0 ? offer.buyACount : 1;
+    return true;
+}
+bool GamePlayerContext::tapTradeDeposit(int inventorySlot, const std::string& dstCollection, int count) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || inventorySlot < 0 || inventorySlot >= 36 || count < 1)
+        return false;
+    auto a = sdk::inventorySlotRef(inventorySlot);
+    auto b = sdk::containerSlotRef(*player_, dstCollection, 0);
+    auto* from = sdk::containerItem(*player_, a); auto* to = sdk::containerItem(*player_, b);
+    if (!from || !to || from->empty() || (!to->empty() && !from->mergeCompatible(*to)) || count > from->count()) return false;
+    int before = from->count(), after = to->count();
+    auto snapshot = sdk::snapshotContainerTransfer(*player_, a, b);
+    if (!snapshot.source || !snapshot.target) return false;
+    const auto ids = sdk::tradeTapDeposit(*player_, inventorySlot < 9 ? "hotbar_items" : "inventory_items",
+                                          inventorySlot < 9 ? inventorySlot : inventorySlot - 9,
+                                          dstCollection, 0, count);
+    if (ids.empty()) return false;
+    Transfer transfer; transfer.id = ids.front(); transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
+    transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
+    transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+bool GamePlayerContext::tradeCreateResult(const std::string& collection) {
+    if (!player_) return false;
+    auto ref = sdk::containerSlotRef(*player_, collection, 0);
+    const auto* item = sdk::containerItem(*player_, ref);
+    return item && !item->empty() && sdk::tradeCreateResult(*player_, *item);
+}
+bool GamePlayerContext::performTrade(int tier, int index) {
+    if (!player_ || !ownedContainerReady() || inventoryMovePending() || tier < 0 || index < 0) return false;
+    const auto ids = sdk::performTrade(*player_, tier, index);
+    if (ids.empty()) { tradeError_ = "The trade screen produced no trade request (offer unavailable or inputs missing)"; return false; }
+    Trade pending; pending.sent = tick_;
+    for (int id : ids) pending.responses.emplace(id, -1);
+    trade_ = std::move(pending); tradeState_ = baritone::TransferState::Pending; tradeError_.clear(); return true;
 }
 bool GamePlayerContext::performEnchant(int option) {
     if (!ownedContainerReady() || inventoryMovePending() || option < 1 || option > 3) return false;
@@ -691,6 +1022,17 @@ void GamePlayerContext::advanceContainer() {
             enchantState_ = baritone::TransferState::Accepted; enchant_.reset(); slotChangedAt_ = tick_;
         }
     }
+    if (trade_) {
+        const bool rejected = std::ranges::any_of(trade_->responses, [](const auto& r) { return r.second > 0; });
+        const bool accepted = std::ranges::all_of(trade_->responses, [](const auto& r) { return r.second == 0; });
+        if (rejected || tick_ - trade_->sent > 140) {
+            tradeState_ = baritone::TransferState::Rejected;
+            tradeError_ = rejected ? "Trade request refused by the server; inspect inputs and remaining offer uses before retrying" : "Trade request was not answered; inspect the open screen before retrying";
+            trade_.reset();
+        } else if (accepted) {
+            tradeState_ = baritone::TransferState::Accepted; trade_.reset(); slotChangedAt_ = tick_;
+        }
+    }
     if (craft_) advanceCraft();
     if (containerOpening_) {
         if (player_->containerManager()) {
@@ -717,7 +1059,7 @@ void GamePlayerContext::advanceContainer() {
         ownedContainer_ = nullptr;
         ownedContainerPos_.reset();
     }
-    if (containerClosing_ && !containerOpening_ && !transfer_ && !craft_ && !repair_ && !enchant_) {
+    if (containerClosing_ && !containerOpening_ && !transfer_ && !craft_ && !repair_ && !enchant_ && !trade_) {
         if (ownedContainer_ && player_->containerManager() == ownedContainer_) { player_->closeInventory(); inventoryClosedAt_ = tick_; }
         ownedContainer_ = nullptr; ownedContainerPos_.reset(); containerClosing_ = false;
     }
@@ -759,6 +1101,21 @@ std::vector<baritone::EntityInfo> GamePlayerContext::readEntities() const {
         e.tamed = actor->dataFlag(28); e.saddled = actor->dataFlag(8); e.dead = actor->isDead();
         if (auto health = actor->attribute("minecraft:health")) e.health = health->value;
         if (e.isPlayer) e.name = static_cast<sdk::Player*>(actor)->name();
+        // Best-effort custom (name tag) name: try the likely name components,
+        // accepting only a bounded printable string at the component start.
+        for (const char* comp : {"CustomNameComponent", "NameTagComponent", "ActorNameComponent"}) {
+            auto* c = static_cast<const uint8_t*>(actor->entityContext().raw(componentHash(comp)));
+            if (!c || !mem::isReadable(c, sizeof(std::string))) continue;
+            const auto& value = mem::member<std::string>(c, 0);
+            if (value.size() > 64 || !mem::isReadable(value.data(), value.size())) continue;
+            bool printable = true;
+            for (const unsigned char ch : value)
+                if (ch < 0x20 || ch == 0x7f) printable = false;
+            if (printable && !value.empty()) {
+                e.customName = value;
+                break;
+            }
+        }
         if (e.isItem) {
             const auto* stack = &mem::member<sdk::ItemStack>(actor, offsets::ItemActor_stack);
             if (mem::isReadable(stack, offsets::ItemStack_size) && stack->count() > 0 && stack->count() <= 64) {

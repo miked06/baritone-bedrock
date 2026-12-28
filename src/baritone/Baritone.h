@@ -33,7 +33,14 @@
 #include "baritone/process/ToolMaintenanceProcess.h"
 #include "baritone/process/UndoProcess.h"
 #include "baritone/process/RepairProcess.h"
+#include "baritone/process/SmithProcess.h"
+#include "baritone/process/StonecutterProcess.h"
+#include "baritone/process/LoomProcess.h"
+#include "baritone/process/BrewProcess.h"
+#include "baritone/process/CartographyProcess.h"
 #include "baritone/process/MendingProcess.h"
+#include "baritone/process/CureProcess.h"
+#include "baritone/process/DeathRecoveryProcess.h"
 #include "baritone/process/FishingProcess.h"
 #include "baritone/process/EnchantProcess.h"
 #include "baritone/process/TradeProcess.h"
@@ -91,8 +98,15 @@ public:
     ActionHistory& history() { return history_; }
     UndoProcess& undo() { return undo_; }
     RepairProcess& repair() { return repair_; }
+    SmithProcess& smith() { return smith_; }
+    StonecutterProcess& stonecut() { return stonecut_; }
+    LoomProcess& loom() { return loom_; }
+    BrewProcess& brew() { return brew_; }
+    CartographyProcess& cartography() { return cartography_; }
     MendingProcess& mending() { return mending_; }
     FishingProcess& fishing() { return fishing_; }
+    CureProcess& cure() { return cure_; }
+    DeathRecoveryProcess& deathRecovery() { return deathRecovery_; }
     EnchantProcess& enchant() { return enchant_; }
     TradeProcess& trade() { return trade_; }
     void autoRestock(bool enabled, std::string source = {});
@@ -145,8 +159,15 @@ private:
     ActionHistory history_;
     UndoProcess undo_;
     RepairProcess repair_;
+    SmithProcess smith_;
+    StonecutterProcess stonecut_;
+    LoomProcess loom_;
+    BrewProcess brew_;
+    CartographyProcess cartography_;
     MendingProcess mending_;
     FishingProcess fishing_;
+    CureProcess cure_;
+    DeathRecoveryProcess deathRecovery_;
     EnchantProcess enchant_;
     TradeProcess trade_;
     SelectionManager selections_;

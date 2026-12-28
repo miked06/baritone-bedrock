@@ -10,7 +10,7 @@ struct NativeProfile {
     uintptr_t craftingTable, craft, discard, recipeSelect, craftingSlotTap;
     uintptr_t anvilTable, anvilPreview, anvilTake;
     uintptr_t grindstoneTable, grindstonePreview, grindstoneTake;
-    uintptr_t enchantTable, enchantResult, enchantRecalc, enchantRefresh;
+    uintptr_t enchantTable, enchantResult, enchantRecalc, enchantRefresh, recipeTabSelect;
     uintptr_t inventoryKey, scenePop, emptyStack, itemStackTable;
 };
 

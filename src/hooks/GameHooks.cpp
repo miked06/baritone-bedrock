@@ -12,6 +12,7 @@
 #include "baritone/Settings.h"
 #include "baritone/world/BlockStateInterface.h"
 #include "core/Bot.h"
+#include "core/GameVersion.h"
 #include "core/Log.h"
 #include "core/Perf.h"
 #include "core/Safe.h"
@@ -40,6 +41,7 @@ SubTickFn g_subTick = nullptr;
 
 void __fastcall subTick(void* level) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_subTick(level); return; }
     sdk::g_tickLevel = static_cast<sdk::Level*>(level);
     safe::run("tick", [level] { Bot::get().onTick(level); });
     safe::run("manual tool restore", [] { tickManualToolRestore(); });
@@ -52,6 +54,7 @@ UpdateFn g_update = nullptr;
 
 void __fastcall update(void* game) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_update(game); return; }
     perf::markFrame();
     perf::Scope timing(perf::Metric::GameUpdate);
     g_updateThread = GetCurrentThreadId();
@@ -66,6 +69,7 @@ RenderLevelFn g_renderLevel = nullptr;
 
 void __fastcall renderLevel(sdk::LevelRenderer* renderer, sdk::ScreenContext* screen, void* unk) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_renderLevel(renderer, screen, unk); return; }
     g_renderLevel(renderer, screen, unk);
     safe::run("render", [&] { platform::PathRenderer::get().render(renderer, screen); });
 }
@@ -78,6 +82,7 @@ UpdatePlayerFn g_updatePlayer = nullptr;
 
 void __fastcall updatePlayer(sdk::CameraComponent* camera, void* a, void* b) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_updatePlayer(camera, a, b); return; }
     std::optional<Bot::LookTarget> target;
     safe::run("look", [&] { target = Bot::get().rotationTarget(); });
     if (!target) {
@@ -108,6 +113,10 @@ void __fastcall inputTick(uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4
                           uintptr_t a7, uintptr_t a8, uintptr_t a9, uintptr_t a10, uintptr_t a11, uintptr_t a12,
                           uintptr_t a13, uintptr_t a14, uintptr_t a15, uintptr_t a16, uintptr_t a17, uintptr_t a18) {
     hooks::Guard guard;
+    if (hooks::stopping()) {
+        g_inputTick(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18);
+        return;
+    }
     sdk::MoveInputComponent* input = nullptr;
     safe::run("input (before)", [&] {
         input = localMoveInput();
@@ -123,6 +132,7 @@ SendChatFn g_sendChat = nullptr;
 
 bool __fastcall sendChat(void* model, std::string& message) {
     hooks::Guard guard;
+    if (hooks::stopping()) return g_sendChat(model, message);
     // every message goes through the bot: the prefix setting, chatControl (Java
     // ExampleBaritoneControl); a message it used is not sent
     bool used = false;
@@ -139,12 +149,14 @@ using AddActionFn = void(__fastcall*)(void*,void**);
 AddActionFn g_addAction = nullptr;
 void __fastcall addAction(void* manager,void** owned) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_addAction(manager, owned); return; }
     safe::run("craft request capture",[&] { if (owned && *owned) sdk::captureRecipeAction(manager,*owned); });
     g_addAction(manager,owned);
 }
 
 void __fastcall handleResponse(void* manager, const void* responses) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_handleResponse(manager, responses); return; }
     safe::run("item response", [&] {
         // std::vector<ItemStackResponseInfo>, 0x30 bytes each: result, request id at +0x10
         auto first = *reinterpret_cast<const uint8_t* const*>(responses);
@@ -184,6 +196,7 @@ std::deque<SelectionClick> g_selectionClicks;
 void __fastcall feedMouse(void* device, char button, char state, short x, short y, short dx, short dy,
                           unsigned int extra, bool forceMotionless) {
     hooks::Guard guard;
+    if (hooks::stopping()) { g_feed(device, button, state, x, y, dx, dy, extra, forceMotionless); return; }
     bool consumed = false;
     safe::run("click selection input", [&] {
         if (g_captureSelection && button != 0)
@@ -220,7 +233,7 @@ bool targetingBlock() {
 // Center of the largest visible window of this process, in client pixels.
 // The MouseDevice's stored coordinates go stale (they do not follow cursor
 // warps), and a stale point over the hotbar makes the game swallow synthetic
-// clicks; a breaking click must land on the crosshair, i.e. the center.
+// clicks instead of using the held item; the crosshair is at the center.
 std::pair<short, short> clientCenter(short fallbackX, short fallbackY) {
     static std::pair<short, short> cached{0, 0};
     if (cached.first > 0 && cached.second > 0) return cached;
@@ -250,6 +263,8 @@ std::pair<short, short> clientCenter(short fallbackX, short fallbackY) {
         RECT rc{};
         GetClientRect(ctx.best, &rc);
         cached = {static_cast<short>((rc.right - rc.left) / 2), static_cast<short>((rc.bottom - rc.top) / 2)};
+        logger::debug("holdUse: client center {},{} ({}x{})", cached.first, cached.second, rc.right - rc.left,
+                      rc.bottom - rc.top);
         return cached;
     }
     return {fallbackX, fallbackY};
@@ -257,6 +272,7 @@ std::pair<short, short> clientCenter(short fallbackX, short fallbackY) {
 
 bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
     hooks::Guard guard;
+    if (hooks::stopping()) return g_mouseInput(a1, a2, a3);
     // Feed bot clicks BEFORE the original poll: the game drains/processes the
     // device queue inside handleMouseInput, so events fed after it returns are
     // discarded on the next call instead of being consumed (fireworks while
@@ -272,7 +288,9 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
         if (GetTickCount64() < g_holdUseUntil.load()) {
             if (g_pressedButton == 2) return;
             if (!g_pressedButton) {
-                feed(device, 2, 1, x, y, 0, 0, 0, false);
+                const auto [cx, cy] = clientCenter(x, y);
+                logger::debug("holdUse: feeding right-press down at {},{}", cx, cy);
+                feed(device, 2, 1, cx, cy, 0, 0, 0, false);
                 g_pressedButton = 2; g_pressedAt = GetTickCount64(); return;
             }
         }
@@ -291,26 +309,59 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
         }
         if (g_pressedButton) {
             if (GetTickCount64() - g_pressedAt < kClickHoldMs) return;
-            if (g_pressedButton == 1) {
-                const auto [cx, cy] = clientCenter(x, y);
-                feed(device, 1, 0, cx, cy, 0, 0, 0, false);
-            } else {
-                feed(device, static_cast<char>(g_pressedButton), 0, x, y, 0, 0, 0, false);
-            }
+            // Release at the crosshair too: releasing at the MouseDevice's
+            // stale coordinates can land over the hotbar, where the game
+            // swallows the click — block uses (bone meal, planting) that
+            // resolve on release then never fire, while air uses (pearl)
+            // still work from the press alone.
+            const auto [cx, cy] = clientCenter(x, y);
+            feed(device, static_cast<char>(g_pressedButton), 0, cx, cy, 0, 0, 0, false);
             g_pressedButton = 0;
         } else if (int button = g_clickRequest.exchange(0)) {
-            feed(device, static_cast<char>(button), 1, x, y, 0, 0, 0, false);
+            const auto [cx, cy] = clientCenter(x, y);  // stale device coords can land on the hotbar and be swallowed
+            {
+                static std::atomic<uint64_t> clickCounter{0};
+                if (++clickCounter % 50 == 1) {
+                    const sdk::HitResult* hit = Bot::get().player().level() ? Bot::get().player().level()->hitResult() : nullptr;
+                    const bool readable = hit && mem::isReadable(hit, sizeof(sdk::HitResult));
+                    logger::debug("clickRequest: button {} center {},{} device {},{} gamehit type={} block {} {} {} face {}",
+                                  button, cx, cy, x, y, readable ? static_cast<int>(hit->type) : -1,
+                                  readable ? hit->block.x : 0, readable ? hit->block.y : 0, readable ? hit->block.z : 0,
+                                  readable ? static_cast<int>(hit->face) : -1);
+                }
+            }
+            feed(device, static_cast<char>(button), 1, cx, cy, 0, 0, 0, false);
             g_pressedButton = button;
             g_pressedAt = GetTickCount64();
         } else if (GetTickCount64() < g_autoUseUntil && targetingBlock()) {
             // checked every frame: the first frame a block comes within reach (water bucket clutch)
-            feed(device, 2, 1, x, y, 0, 0, 0, false);
+            const auto [cx, cy] = clientCenter(x, y);
+            feed(device, 2, 1, cx, cy, 0, 0, 0, false);
             g_pressedButton = 2;
             g_pressedAt = GetTickCount64();
             logger::debug("auto use: right click on the targeted block");
         }
     });
     return g_mouseInput(a1, a2, a3);
+}
+
+// ---- EnchantingContainerManagerModel::recalculateOptions: while the bot is
+// waiting for the server-provided option list, flip the recalculation guards
+// for the duration of this call only, so the no-op branch preserves the list
+// instead of clearing it (or replacing it with a locally computed one, which
+// the server refuses). See sdk::EnchantRecalcGuard.
+using EnchantRecalcFn = void(__fastcall*)(void*);
+EnchantRecalcFn g_enchantRecalc = nullptr;
+
+void __fastcall enchantRecalculate(void* model) {
+    hooks::Guard guard;
+    if (hooks::stopping()) { g_enchantRecalc(model); return; }
+    if (sdk::enchantOptionsPreserve()) {
+        sdk::EnchantRecalcGuard recalcGuard(model);
+        g_enchantRecalc(model);
+        return;
+    }
+    g_enchantRecalc(model);
 }
 
 // ---- manualAutoTool: swap the GameMode vtable destroy entries so a manual mine
@@ -329,6 +380,7 @@ ContinueDestroyFn g_origContinueDestroy = nullptr;
 StopDestroyFn g_origStopDestroy = nullptr;
 void** g_gameModeVt = nullptr;
 bool g_gameModeHooked = false;
+std::atomic<bool> g_unloading{false};
 
 struct ManualToolState {
     bool active = false;
@@ -360,6 +412,7 @@ void restoreGameModeVtable() {
 }
 
 void ensureGameModeHooks() {
+    if (g_unloading.load()) return;  // never re-patch the vtable while stopping (the game may be inside a detour)
     auto* client = sdk::ClientInstance::get();
     auto* player = client ? client->localPlayer() : nullptr;
     if (!player) return;
@@ -369,12 +422,30 @@ void ensureGameModeHooks() {
     if (!vt || !mem::isReadable(vt, 5 * sizeof(void*))) return;
     if (g_gameModeHooked && g_gameModeVt == vt) return;
     if (g_gameModeHooked) restoreGameModeVtable();
+    // Validate the slots look like game code before touching anything: during
+    // death/respawn transitions the GameMode object can be mid-recreation,
+    // and patching a stale vtable used to leave detours installed with null
+    // originals (jump to 0x0 on the next destroy call).
+    const auto looksLikeCode = [](const void* ptr) {
+        if (!ptr) return false;
+        MEMORY_BASIC_INFORMATION info{};
+        if (!VirtualQuery(ptr, &info, sizeof(info))) return false;
+        const DWORD protect = info.Protect & 0xFF;
+        return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ ||
+               protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY;
+    };
+    if (!looksLikeCode(vt[1]) || !looksLikeCode(vt[3]) || !looksLikeCode(vt[4])) return;
     g_origStartDestroy = reinterpret_cast<StartDestroyFn>(vt[1]);
     g_origContinueDestroy = reinterpret_cast<ContinueDestroyFn>(vt[3]);
     g_origStopDestroy = reinterpret_cast<StopDestroyFn>(vt[4]);
-    if (!patchVtableSlot(vt, 1, reinterpret_cast<void*>(&startDestroyBlock)) ||
-        !patchVtableSlot(vt, 3, reinterpret_cast<void*>(&continueDestroyBlock)) ||
-        !patchVtableSlot(vt, 4, reinterpret_cast<void*>(&stopDestroyBlock))) {
+    const bool patched1 = patchVtableSlot(vt, 1, reinterpret_cast<void*>(&startDestroyBlock));
+    const bool patched3 = patched1 && patchVtableSlot(vt, 3, reinterpret_cast<void*>(&continueDestroyBlock));
+    const bool patched4 = patched3 && patchVtableSlot(vt, 4, reinterpret_cast<void*>(&stopDestroyBlock));
+    if (!patched4) {
+        // Roll back whatever was patched so no detour is left calling a
+        // null original.
+        if (patched3) patchVtableSlot(vt, 3, reinterpret_cast<void*>(g_origContinueDestroy));
+        if (patched1) patchVtableSlot(vt, 1, reinterpret_cast<void*>(g_origStartDestroy));
         g_origStartDestroy = nullptr;
         g_origContinueDestroy = nullptr;
         g_origStopDestroy = nullptr;
@@ -441,6 +512,7 @@ void applyManualTool(const baritone::BlockPos& pos, bool isStart) {
 
 bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, bool& hasDestroyed) {
     hooks::Guard guard;
+    if (hooks::stopping() || !g_origStartDestroy) return g_origStartDestroy ? g_origStartDestroy(self, pos, face, hasDestroyed) : false;
     safe::run("manual auto tool (start)", [&] {
         if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, true);
     });
@@ -450,6 +522,7 @@ bool __fastcall startDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t 
 bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8_t face, const sdk::Vec3& playerPos,
                                      bool& hasDestroyed) {
     hooks::Guard guard;
+    if (hooks::stopping() || !g_origContinueDestroy) return g_origContinueDestroy ? g_origContinueDestroy(self, pos, face, playerPos, hasDestroyed) : false;
     safe::run("manual auto tool (continue)", [&] {
         if (manualToolAllowed()) applyManualTool({pos.x, pos.y, pos.z}, false);
     });
@@ -458,6 +531,7 @@ bool __fastcall continueDestroyBlock(void* self, const sdk::BlockPos& pos, uint8
 
 void __fastcall stopDestroyBlock(void* self, const sdk::BlockPos& pos) {
     hooks::Guard guard;
+    if (hooks::stopping() || !g_origStopDestroy) { if (g_origStopDestroy) g_origStopDestroy(self, pos); return; }
     safe::run("manual auto tool (stop)", [&] {
         if (g_manualTool.active && !g_manualTool.userOverride &&
             baritone::Settings::get().manualAutoToolSwitchBack && manualToolAllowed())
@@ -516,6 +590,7 @@ void uninstallGameModeHooks() {
         }
         g_pressedButton = 0;
     }
+    g_unloading.store(true);
     restoreGameModeVtable();
     g_manualTool = {};
 }
@@ -549,6 +624,9 @@ bool install() {
                         &updatePlayer, &g_updatePlayer);
     ok &= hooks::create("LevelRenderer::renderLevel", sigs::LevelRenderer_renderLevel.address, &renderLevel,
                         &g_renderLevel);
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    ok &= hooks::create("EnchantingContainerManagerModel::recalculateOptions",
+                        base + gameversion::profile().enchantRecalc, &enchantRecalculate, &g_enchantRecalc);
     return ok;
 }
 

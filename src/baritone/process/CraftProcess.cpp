@@ -8,7 +8,7 @@ void CraftProcess::start(BlockPos station,std::string item,int additional,bool r
     item=BlockFilter::normalize(std::move(item));
     if (additional<1 || additional>2304 || player.countItem(item)+additional>2304) throw std::invalid_argument("Crafting target must fit within 2304 inventory items");
     onLostControl(); item_=std::move(item); target_=player.countItem(item_)+additional; station_=station; origin_=baritone_.playerFeet(); returnToStart_=returnToStart;
-    ticks_=attempts_=recipeWait_=0; waiting_=closing_=succeeded_=false; failure_.clear(); active_=true;
+    ticks_=attempts_=recipeWait_=tabTry_=0; waiting_=closing_=succeeded_=false; failure_.clear(); active_=true;
 }
 bool CraftProcess::isActive() { return active_ && !baritone_.pauser().paused(); }
 void CraftProcess::onLostControl() { active_=waiting_=false; baritone_.player().closeOwnedContainer(); }
@@ -41,9 +41,16 @@ std::optional<PathingCommand> CraftProcess::onTick(bool failed,bool safe) {
     if (player.inventoryMovePending() || ticks_%6!=0) return PathingCommand{nullptr,PathingCommandType::RequestPause};
     auto choices=player.recipes(item_);
     if (choices.empty()) {
-        // Large recipe collections populate across native UI frames after the
-        // manager appears. An empty first frame is not proof of a missing recipe.
+        // Recipe tabs populate lazily: only the selected tab's model is filled.
+        // Cycle the remaining tabs (Construction, Items, Nature, Equipment)
+        // and re-check after each selection has had time to populate.
         if (++recipeWait_<20) return PathingCommand{nullptr,PathingCommandType::RequestPause};
+        static constexpr int tabs[] = {1, 3, 4, 2};
+        if (tabTry_ < 4) {
+            const int tab = tabs[tabTry_++];
+            recipeWait_=0;
+            if (player.selectRecipeTab(tab)) return PathingCommand{nullptr,PathingCommandType::RequestPause};
+        }
         return fail("Recipe is not available in the current crafting interface; check the recipe filter, unlocks and station");
     }
     recipeWait_=0;

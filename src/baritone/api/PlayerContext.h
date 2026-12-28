@@ -24,6 +24,7 @@ struct HotbarStack {
     int maxDamage = 0;     // 0 = no durability
     int efficiency = 0;    // enchantment levels
     bool silkTouch = false;
+    bool mending = false;
     int frostWalker = 0;   // boots
     int depthStrider = 0;  // boots: affects the cost of walking through water
     int maxStackSize = 64;
@@ -32,6 +33,7 @@ struct HotbarStack {
     std::string stackKey;
     std::vector<std::pair<int, int>> enchantments;
     std::string customName;
+    int potionData = -1;  // Bedrock potion data value, -1 for non-potions
     bool empty() const { return count == 0 || name.empty(); }
 };
 
@@ -41,6 +43,7 @@ struct EntityInfo {
     uint32_t typeId = 0;   // numeric actor type (reliable where the name string is not)
     std::string type;      // "minecraft:zombie", "minecraft:player", "minecraft:item"
     std::string name;      // player name (players only)
+    std::string customName;  // name-tag name when readable (may be empty)
     std::string itemName;  // dropped items: "minecraft:diamond"
     int itemCount = 0;
     Vec3d position;        // feet
@@ -99,6 +102,7 @@ public:
     virtual std::optional<PortableShulker> portableShulker(int /*slot*/) const { return std::nullopt; }
     // worn armor: 0 head, 1 chest, 2 legs, 3 feet (Java getItemBySlot)
     virtual HotbarStack armor(int /*slot*/) const { return {}; }
+    virtual HotbarStack offhand() const { return {}; }
     // Swaps two inventory slots through the server (Baritone's windowClick SWAP). False if
     // the request could not be sent; the hotbar changes a few ticks later.
     virtual bool swapSlots(int /*slotA*/, int /*slotB*/) { return false; }
@@ -132,6 +136,7 @@ public:
     virtual std::string transferError() const { return {}; }
     virtual std::vector<RecipeOption> recipes(std::string_view = {}) const { return {}; }
     virtual bool craftRecipe(const RecipeOption&) { return false; }
+    virtual bool selectRecipeTab(int /*tab*/) { return false; }
     virtual TransferState craftState() const { return TransferState::Idle; }
     virtual std::string craftError() const { return {}; }
     virtual RepairPreview repairPreview() const { return {}; }
@@ -140,10 +145,41 @@ public:
     virtual std::string repairError() const { return {}; }
     // Runs the open enchanting table's native option handler (option 1..3).
     virtual bool performEnchant(int /*option*/) { return false; }
+    virtual int enchantOptionCount() { return -1; }
+    virtual bool setEnchantOptionHold(bool /*hold*/) { return false; }
+    virtual bool tapEnchantDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
+    virtual bool tapSmithDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/, int /*dstIndex*/ = 0) { return false; }
+    virtual bool tapStonecutterDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/) { return false; }
+    virtual bool selectStonecutterRecipe(const std::string& /*outputItem*/) { return false; }
+    virtual bool tapLoomDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/) { return false; }
+    virtual bool selectLoomPattern(int /*patternId*/) { return false; }
+    // Station result previews (controller-embedded ItemStackBase) and native
+    // takes through handleTakeAll; empty/false when unavailable.
+    virtual HotbarStack smithPreview() { return {}; }
+    virtual bool smithTake(int /*inventorySlot*/) { return false; }
+    virtual HotbarStack loomPreview() { return {}; }
+    virtual bool loomTake(int /*inventorySlot*/) { return false; }
+    virtual bool tapBrewDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*dstIndex*/) { return false; }
+    virtual HotbarStack stonecutterPreview() { return {}; }
+    virtual bool stonecutterTake(int /*inventorySlot*/) { return false; }
+    virtual bool tapCartoDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/) { return false; }
+    virtual HotbarStack cartographyPreview() { return {}; }
+    virtual bool cartographyTake(int /*inventorySlot*/) { return false; }
+    // Moves one item from an inventory slot into the offhand (opens the
+    // inventory screen if needed, sends a tracked transfer, closes it).
+    // Call repeatedly; true while in progress or done, false on failure.
+    virtual bool moveToOffhand(int /*inventorySlot*/) { return false; }
+    virtual bool selectTradeOffer(const std::string& /*item*/, int& /*tier*/, int& /*index*/, int& /*buyCount*/) { return false; }
+    virtual bool tapTradeDeposit(int /*inventorySlot*/, const std::string& /*dstCollection*/, int /*count*/) { return false; }
+    virtual bool performTrade(int /*tier*/, int /*index*/) { return false; }
+    virtual bool tradeCreateResult(const std::string& /*collection*/) { return false; }
+    virtual TransferState tradeState() const { return TransferState::Idle; }
+    virtual std::string tradeError() const { return {}; }
     virtual TransferState enchantState() const { return TransferState::Idle; }
     virtual std::string enchantError() const { return {}; }
     // Amplifier (0 = level I) of an active effect ("haste", "mining_fatigue"), -1 if none.
     virtual int effectAmplifier(std::string_view) const { return -1; }
+    virtual int effectDuration(std::string_view) const { return -1; }
     virtual bool useHeldItem() { return false; }
     // Uses the held item on the first block the game targets, checked every frame, for about
     // the next tick (call it every tick to keep it on). Water bucket clutch: at full speed a

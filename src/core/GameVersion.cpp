@@ -90,7 +90,7 @@ bool validateNativeProfile() {
             return false;
         }
     }
-    constexpr uint8_t prefix[]{0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xEC,0x90,0,0,0};
+    constexpr uint8_t prefix[]{0x56,0x57,0x53,0x48,0x81,0xEC,0x80,0,0,0,0x48,0x89,0xCE};
     constexpr uint8_t enchantPrefix[]{0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xEC,0xE8,0x04,0,0};
     constexpr uint8_t scenePrefix[]{0x55,0x48,0x83,0xEC,0x70,0x48,0x8D,0x6C,0x24,0x70};
     constexpr uint8_t recipeSelectPrefix[]{0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xEC,0x78,0x01,0x00,0x00,0x48,0x8D,0xAC,0x24,0x80,0x00,0x00,0x00};
@@ -101,14 +101,17 @@ bool validateNativeProfile() {
     const auto* enchant = reinterpret_cast<const void*>(base + p.enchantResult);
     const auto* enchantRecalc = reinterpret_cast<const void*>(base + p.enchantRecalc);
     const auto* enchantRefresh = reinterpret_cast<const void*>(base + p.enchantRefresh);
+    const auto* recipeTab = reinterpret_cast<const void*>(base + p.recipeTabSelect);
     constexpr uint8_t enchantRecalcPrefix[]{0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xEC,0xB8,0x0B,0,0};
     constexpr uint8_t enchantRefreshPrefix[]{0x55,0x56,0x57,0x48,0x83,0xEC,0x50,0x48,0x8D,0x6C,0x24,0x50,0x48,0xC7,0x45,0xF8,0xFE,0xFF,0xFF,0xFF};
-    // inventoryKey and recipeSelect are not ported yet (profile value 0): their
-    // features (creative inventory screen, recipe-book replay) stay disabled.
+    constexpr uint8_t recipeTabPrefix[]{0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xEC,0x58,0x48,0x8D,0x6C,0x24};
+    // inventoryKey/recipeSelect are profile-checked below; a zero value (none
+    // on this build) disables the creative-inventory open and recipe replay.
     bool keyOk = !p.inventoryKey || (mem::isReadable(key, sizeof(prefix)) && !std::memcmp(key, prefix, sizeof(prefix)));
     bool enchantOk = mem::isReadable(enchant, sizeof(enchantPrefix)) && !std::memcmp(enchant, enchantPrefix, sizeof(enchantPrefix)) &&
                      mem::isReadable(enchantRecalc, sizeof(enchantRecalcPrefix)) && !std::memcmp(enchantRecalc, enchantRecalcPrefix, sizeof(enchantRecalcPrefix)) &&
-                     mem::isReadable(enchantRefresh, sizeof(enchantRefreshPrefix)) && !std::memcmp(enchantRefresh, enchantRefreshPrefix, sizeof(enchantRefreshPrefix));
+                     mem::isReadable(enchantRefresh, sizeof(enchantRefreshPrefix)) && !std::memcmp(enchantRefresh, enchantRefreshPrefix, sizeof(enchantRefreshPrefix)) &&
+                     mem::isReadable(recipeTab, sizeof(recipeTabPrefix)) && !std::memcmp(recipeTab, recipeTabPrefix, sizeof(recipeTabPrefix));
     bool selectOk = !p.recipeSelect || (mem::isReadable(select, sizeof(recipeSelectPrefix)) &&
                                         !std::memcmp(select, recipeSelectPrefix, sizeof(recipeSelectPrefix)));
     if (!keyOk || !selectOk || !enchantOk ||

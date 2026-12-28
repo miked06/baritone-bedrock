@@ -23,6 +23,9 @@ void TradeProcess::start(int giveSlot, int giveCount, int maxTrades) {
     triedVillagers_.clear();
     origin_ = baritone_.playerFeet();
     ticks_ = phaseTicks_ = 0;
+    tier_ = index_ = -1;
+    buyCount_ = 0;
+    createResultTried_ = false;
     restoreSent_ = false;
     next(Phase::Interact);
     active_ = true;
@@ -59,6 +62,11 @@ bool TradeProcess::discoverSlots() {
     for (const auto& slot : player.containerSlots())
         if (!slot.playerInventory && slot.collection.find("trade") != std::string::npos) trade.push_back(slot);
     if (trade.empty()) return false;
+    for (const auto& slot : trade) {
+        if (slot.collection == "trade2_ingredient1_item") inputSlot_ = slot;
+        else if (slot.collection == "trade2_result_item") outputSlot_ = slot;
+    }
+    if (inputSlot_ && outputSlot_) return true;
     std::ranges::sort(trade, [](const ContainerSlot& a, const ContainerSlot& b) {
         return a.slot != b.slot ? a.slot < b.slot : a.collection < b.collection;
     });
@@ -107,7 +115,7 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
         if (player.ownedContainerReady()) {
             if (phaseTicks_ < 4) return pause;
             if (!discoverSlots()) return finish(false, "Unrecognized trade screen layout. Container slots: " + slotListing());
-            next(Phase::Give);
+            next(Phase::Select);
             return pause;
         }
         if (player.containerOpen()) {  // opened by our interact: adopt it so transfers/navigation treat it as ours
@@ -156,6 +164,43 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
         player.interactEntity(villagerId_);
         return pause;
     }
+    if (phase_ == Phase::Select) {
+        if (!safe) return pause;
+        if (player.selectTradeOffer(giveItem_.name, tier_, index_, buyCount_)) {
+            baritone_.logDirect(std::format("Selected trade offer tier {} index {} (buy {} x{})", tier_, index_, giveItem_.name, buyCount_));
+            next(Phase::Give);
+            return pause;
+        }
+        if (phaseTicks_ > 100)
+            return finish(false, std::format("No trade offer buys {} (single-ingredient offers only); slots: {}", giveItem_.name, slotListing()));
+        return pause;  // controller/models may still be populating
+    }
+    if (phase_ == Phase::PerformReceipt) {
+        if (player.tradeState() == TransferState::Rejected) return finish(false, player.tradeError());
+        if (phaseTicks_ > 180) return finish(false, "Trade execution was not confirmed by the server");
+        if (player.tradeState() != TransferState::Accepted) return pause;
+        const auto output = outputSlot_ ? findTradeSlot(*outputSlot_) : std::nullopt;
+        if (output && !output->stack.empty()) {
+            outputSlot_ = output;
+            next(Phase::Take);
+            return pause;
+        }
+        // The created output may land directly in the inventory predictive
+        // container instead of the result model slot; inputs being consumed
+        // after an accepted trade request means the trade happened.
+        const auto input = inputSlot_ ? findTradeSlot(*inputSlot_) : std::nullopt;
+        if (input && input->stack.empty()) {
+            ++trades_;
+            baritone_.logDirect(std::format("Trade {} complete ({} so far)", trades_, trades_));
+            if (trades_ >= maxTrades_ || player.countItem(giveItem_.name) <= 0) {
+                next(Phase::Close);
+                return pause;
+            }
+            next(Phase::Give);
+            return pause;
+        }
+        return pause;
+    }
     if (phase_ == Phase::GiveReceipt || phase_ == Phase::TakeReceipt) {
         if (player.transferState() == TransferState::Rejected) return finish(false, player.transferError());
         if (phaseTicks_ > 160) return finish(false, "Trade transfer was not confirmed");
@@ -179,6 +224,11 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
         return pause;
     }
     if (phase_ == Phase::WaitOutput) {
+        if (phaseTicks_ == 30 && !createResultTried_ && inputSlot_) {
+            // Rebuild the result preview from the deposited ingredient.
+            player.tradeCreateResult(inputSlot_->collection);
+            createResultTried_ = true;
+        }
         // Refine the output slot: any trade slot (not the input) holding a new item.
         if (inputSlot_) {
             for (const auto& slot : player.containerSlots()) {
@@ -186,14 +236,13 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
                 if (slot.collection == inputSlot_->collection && slot.slot == inputSlot_->slot) continue;
                 if (!slot.stack.empty() && slot.stack.name != giveItem_.name) {
                     outputSlot_ = slot;
-                    next(Phase::Take);
+                    next(Phase::Perform);
                     return pause;
                 }
             }
         }
-        if (phaseTicks_ > 140) {  // offer exhausted or needs a second input: take inputs back and stop
-            restoreSent_ = false;
-            next(Phase::Restore);
+        if (phaseTicks_ > 60) {  // attempt execution even without a visible preview
+            next(Phase::Perform);
             return pause;
         }
         return pause;
@@ -221,6 +270,12 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
         return pause;
     }
     if (player.inventoryMovePending() || !safe) return pause;
+    if (phase_ == Phase::Perform) {
+        if (!player.performTrade(tier_, index_))
+            return finish(false, player.tradeError().empty() ? "The trade screen produced no trade request (offer unavailable or inputs missing)" : player.tradeError());
+        next(Phase::PerformReceipt);
+        return pause;
+    }
     if (phase_ == Phase::Give) {
         const HotbarStack current = player.hotbar(giveSlot_);
         if (current.name != giveItem_.name || current.empty()) {
@@ -230,15 +285,23 @@ std::optional<PathingCommand> TradeProcess::onTick(bool failed, bool safe) {
         const auto input = inputSlot_ ? findTradeSlot(*inputSlot_) : std::nullopt;
         if (!input) return finish(false, "Trade input slot disappeared; inspect the open screen");
         inputSlot_ = input;
-        sentCount_ = std::min(giveCount_, current.count);
+        const int desired = buyCount_ > 0 ? buyCount_ : giveCount_;
+        sentCount_ = std::min(desired, current.count);
         if (!input->stack.empty() && input->stack.name == giveItem_.name)
-            sentCount_ = std::min(sentCount_, 64 - input->stack.count);
+            sentCount_ = std::min(sentCount_, desired - input->stack.count);
         if (sentCount_ <= 0 || (!input->stack.empty() && input->stack.name != giveItem_.name)) {
+            if (sentCount_ <= 0 && !input->stack.empty() && input->stack.name == giveItem_.name && input->stack.count >= desired) {
+                next(Phase::WaitOutput);
+                return pause;
+            }
             restoreSent_ = false;
             next(Phase::Restore);
             return pause;
         }
-        if (!player.transferContainerItem({"player", giveSlot_, true, current}, *input, sentCount_))
+        createResultTried_ = false;
+        // Screen-path tap deposit: a raw transfer reaches the slot but the
+        // server never builds the offer preview / accepts execution from it.
+        if (!player.tapTradeDeposit(giveSlot_, input->collection, sentCount_))
             return finish(false, "Could not submit the trade input");
         next(Phase::GiveReceipt);
         return pause;

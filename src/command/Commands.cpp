@@ -35,6 +35,7 @@
 #include "core/Paths.h"
 #include "core/Safe.h"
 #include "sdk/Game.h"
+#include "sdk/Recipes.h"
 
 namespace command {
 namespace {
@@ -122,6 +123,10 @@ void debugInfo() {
             worn += a.empty() ? "-" : a.maxDamage > 0 ? std::format("{} {}/{}", a.name, a.maxDamage - a.damage, a.maxDamage) : a.name;
         }
         chat::info("Armor: " + worn);
+    }
+    {
+        const baritone::HotbarStack off = Bot::get().player().offhand();
+        chat::info(std::format("Offhand: {}", off.empty() ? std::string("-") : std::format("{} x{}", off.name, off.count)));
     }
     {
         auto hunger = player.attribute("minecraft:player.hunger");
@@ -361,41 +366,70 @@ void registerAll(CommandManager& manager, Bot& bot) {
         }
     }});
 
-    manager.add({{"follow"}, "follow <players | player <name> | entities | entity <type>>", "Follow players or entities",
+    manager.add({{"follow"}, "follow <players | player <name> | entities | entity <type>> [baby|adult] [name:<text>] [dist:<n>]", "Follow players or entities, optionally filtered by age, custom name and max distance",
                  [&bot](const Args& args) {
                      requirePlayer();
-                     if (args.empty()) throw CommandError("Usage: #follow players | player <name> | entities | entity <type>");
+                     if (args.empty()) throw CommandError("Usage: #follow players | player <name> | entities | entity <type> [baby|adult] [name:<text>] [dist:<n>]");
                      const std::string& mode = args[0];
-                     Args rest(args.begin() + 1, args.end());
-                     baritone::FollowProcess::Filter filter;
+                     // trailing filter options, anywhere after the mode
+                     Args rest;
+                     int ageFilter = 0;  // 0 any, 1 baby, 2 adult
+                     std::string nameFilter;
+                     int distOverride = 0;
+                     for (std::size_t i = 1; i < args.size(); ++i) {
+                         const std::string& token = args[i];
+                         if (token == "baby") ageFilter = 1;
+                         else if (token == "adult") ageFilter = 2;
+                         else if (token.starts_with("name:") && token.size() > 5) nameFilter = token.substr(5);
+                         else if (token.starts_with("dist:")) {
+                             distOverride = parseInt(token.substr(5), "distance");
+                             if (distOverride < 1 || distOverride > 512) throw CommandError("dist must be 1..512");
+                         } else rest.push_back(token);
+                     }
+                     const auto iequals = [](std::string_view a, std::string_view b) {
+                         return a.size() == b.size() &&
+                                std::ranges::equal(a, b, [](char x, char y) { return std::tolower(x) == std::tolower(y); });
+                     };
+                     baritone::FollowProcess::Filter base;
                      std::string desc;
                      if (mode == "players") {
-                         filter = [](const baritone::EntityInfo& e) { return e.isPlayer; };
+                         base = [](const baritone::EntityInfo& e) { return e.isPlayer; };
                          desc = "all players";
                      } else if (mode == "player") {
                          if (rest.empty()) throw CommandError("Specify the player name");
-                         filter = [names = rest](const baritone::EntityInfo& e) {
+                         base = [names = rest, iequals](const baritone::EntityInfo& e) {
                              if (!e.isPlayer) return false;
-                             return std::ranges::any_of(names, [&](const std::string& n) {
-                                 return std::ranges::equal(n, e.name, [](char a, char b) { return std::tolower(a) == std::tolower(b); });
-                             });
+                             return std::ranges::any_of(names, [&](const std::string& n) { return iequals(n, e.name); });
                          };
                          desc = rest[0];
                      } else if (mode == "entities") {
-                         filter = [](const baritone::EntityInfo& e) { return !e.isItem; };
+                         base = [](const baritone::EntityInfo& e) { return !e.isItem; };
                          desc = "all entities";
                      } else if (mode == "entity") {
                          if (rest.empty()) throw CommandError("Specify the entity type (e.g. cow)");
                          std::vector<std::string> types;
                          for (const auto& t : rest) types.push_back(baritone::BlockFilter::normalize(t));
-                         filter = [types](const baritone::EntityInfo& e) {
+                         base = [types](const baritone::EntityInfo& e) {
                              return std::ranges::find(types, e.type) != types.end();
                          };
                          desc = rest[0];
                      } else {
                          throw CommandError("Unknown mode: use players, player, entities or entity");
                      }
-                     bot.baritone().follow().follow(std::move(filter), desc);
+                     baritone::FollowProcess::Filter filter = [base, ageFilter, nameFilter, iequals](const baritone::EntityInfo& e) {
+                         if (!base(e)) return false;
+                         if (ageFilter == 1 && !(e.baby && *e.baby)) return false;
+                         if (ageFilter == 2 && !(e.baby && !*e.baby)) return false;
+                         if (!nameFilter.empty() && !iequals(nameFilter, e.customName) &&
+                             !(e.isPlayer && iequals(nameFilter, e.name)))
+                             return false;
+                         return true;
+                     };
+                     if (ageFilter == 1) desc += " (babies)";
+                     if (ageFilter == 2) desc += " (adults)";
+                     if (!nameFilter.empty()) desc += std::format(" named \"{}\"", nameFilter);
+                     if (distOverride > 0) desc += std::format(" within {} blocks", distOverride);
+                     bot.baritone().follow().follow(std::move(filter), desc, distOverride);
                      chat::info("Following " + desc);
                  }});
 
@@ -665,6 +699,32 @@ void registerAll(CommandManager& manager, Bot& bot) {
         int range = args.empty() ? 0 : parseInt(args[0], "radius");
         bot.baritone().farm().farm(range, feetPos(player));
         chat::info(range > 0 ? std::format("Farming within a radius of {} blocks", range) : "Farming");
+    }});
+
+    manager.add({{"farmloop"}, "farmloop <chest> [radius] [waitSeconds]|stop|status", "Loop farm cycles: harvest+replant, deposit crop drops at a registered chest, repeat (waiting for growth between empty cycles)", [&bot](const Args& args) {
+        auto& loop = bot.farmLoopProcess();
+        if (args.size() == 1 && args[0] == "stop") {
+            loop.stop();
+            chat::info("Farm loop stopped");
+            return;
+        }
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(loop.active() ? std::format("Farm loop running: {} cycle(s), {} crop(s) harvested total", loop.cycles(), loop.totalHarvested())
+                                     : (loop.succeeded() ? "Farm loop complete" : "Farm loop idle"));
+            if (!loop.failure().empty()) chat::error(loop.failure());
+            return;
+        }
+        if (args.empty() || args.size() > 3) throw CommandError("Usage: #farmloop <chest> [radius] [waitSeconds]; stop; status");
+        auto& player = requirePlayer();
+        const auto& locations = bot.baritone().storage().locations();
+        if (!locations.contains(args[0])) throw CommandError("Register the deposit chest with #storage add first");
+        const int range = args.size() >= 2 ? parseInt(args[1], "radius") : 0;
+        const int waitSeconds = args.size() >= 3 ? parseInt(args[2], "wait seconds") : 120;
+        if (range < 0 || range > 256 || waitSeconds < 10 || waitSeconds > 3600)
+            throw CommandError("Radius must be 0..256 and wait seconds 10..3600");
+        bot.prepareTasks();
+        loop.start(feetPos(player), range, args[0], waitSeconds);
+        chat::info(std::format("Farm loop started at {} {}: depositing at '{}', growth wait {}s", feetPos(player).x, feetPos(player).z, args[0], waitSeconds));
     }});
 
     // ---- cache (Baritone: find, repack, blacklist) ----
@@ -1447,6 +1507,28 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      if (!mem::isReadable(reinterpret_cast<const void*>(addr), 8)) throw CommandError("Unreadable address");
                      hexDump(args[0], reinterpret_cast<const void*>(addr), size);
                      chat::info("Dump written to log.txt");
+                 }});
+
+    manager.add({{"loomdump"}, "loomdump [tag]", "Dev: log the loom controller/model layout",
+                 [](const Args& args) {
+                     auto& player = requirePlayer();
+                     sdk::loomDump(player, args.empty() ? std::string{} : args[0]);
+                     chat::info("Loom dump written to log.txt");
+                 }});
+
+    manager.add({{"stationdump"}, "stationdump [tag]", "Dev: log open-container controllers and views",
+                 [](const Args& args) {
+                     auto& player = requirePlayer();
+                     sdk::stationDump(player, args.empty() ? std::string{} : args[0]);
+                     chat::info("Station dump written to log.txt");
+                 }});
+
+    manager.add({{"seltest"}, "seltest <name> <index>", "Dev: trial a screen-controller selection (slots 57+53)",
+                 [](const Args& args) {
+                     if (args.size() != 2) throw CommandError("Usage: #seltest <name> <index>");
+                     auto& player = requirePlayer();
+                     const bool ok = sdk::screenSelectTrial(player, args[0], parseInt(args[1], "index"));
+                     chat::info(ok ? "Selection trial sent; run #stationdump to inspect previews" : "Selection trial not sent (no matching screen controller)");
                  }});
 
     manager.add({{"quiet"}, "quiet <on|off>", "Dev: hide bot messages in chat (they remain in log.txt)",

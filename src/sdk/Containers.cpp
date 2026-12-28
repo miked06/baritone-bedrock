@@ -101,7 +101,16 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     // Network indices differ from the one-slot UI model indices. Anvil inputs
     // use 1/2; enchanting uses shared-UI slots 14/15; grindstone uses
     // shared-UI slots 16/17; furnace uses 0/1/2.
-    if (result.name[0]==24 || result.name[0]==0) result.slot+=1;
+    // Smithing/stonecutter shared-UI numbering (measured live from receipts):
+    // smithing input network 3 uses slot 51, material network 4 uses 52,
+    // template network 61 uses 53; the stonecutter input (also network 3,
+    // different collection) uses slot 3. Checked first because network 53
+    // (stonecutter input) would otherwise hit the grindstone +17 branch.
+    if (collection == "stonecutter_input_items") result.slot+=3;
+    else if (result.name[0]==3) result.slot+=51;
+    else if (result.name[0]==4) result.slot+=52;
+    else if (result.name[0]==61) result.slot+=53;
+    else if (result.name[0]==24 || result.name[0]==0) result.slot+=1;
     else if (result.name[0]==26 || result.name[0]==1) result.slot+=2;
     else if (result.name[0]==22) result.slot+=14;
     else if (result.name[0]==23) result.slot+=15;
@@ -109,6 +118,20 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     else if (result.name[0]==48) result.slot+=5;
     else if (result.name[0]==50) result.slot+=16;
     else if (result.name[0]==51) result.slot+=17;
+    // Loom shared-UI numbering (input receipt measured live: container 41
+    // slot 9; dye/material/result following the UI slot order 10/11/12).
+    else if (result.name[0]==41) result.slot+=9;
+    else if (result.name[0]==42) result.slot+=10;
+    else if (result.name[0]==43) result.slot+=11;
+    else if (result.name[0]==44) result.slot+=12;
+    // Brewing stand shared-UI numbering (fuel receipt measured live: network
+    // 11 uses slot 4; ingredient/bottles offsets measured the same way).
+    else if (result.name[0]==11) result.slot+=4;
+    else if (result.name[0]==10) result.slot+=1;  // brewing bottles: model slot i -> receipt slot i+1
+    // Cartography shared-UI numbering (input receipt measured live: network
+    // 55 uses slot 12; additional/result measured the same way).
+    else if (result.name[0]==55) result.slot+=12;
+    else if (result.name[0]==56) result.slot+=13;
     return result;
 }
 const ItemStack* containerItem(LocalPlayer& player, const ContainerSlotRef& ref) {

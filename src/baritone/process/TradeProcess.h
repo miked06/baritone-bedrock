@@ -29,7 +29,7 @@ public:
     int trades() const { return trades_; }
 
 private:
-    enum class Phase { Interact, Give, GiveReceipt, WaitOutput, Take, TakeReceipt, Restore, Close, Return };
+    enum class Phase { Interact, Select, Give, GiveReceipt, WaitOutput, Perform, PerformReceipt, Take, TakeReceipt, Restore, Close, Return };
     Phase phase_ = Phase::Interact;
     bool active_ = false, succeeded_ = false;
     std::string failure_;
@@ -37,6 +37,8 @@ private:
     uint64_t villagerId_ = 0;
     int giveSlot_ = 0, giveCount_ = 0, maxTrades_ = 0, trades_ = 0;
     int ticks_ = 0, phaseTicks_ = 0, sentCount_ = 0, takeSlot_ = -1;
+    int tier_ = -1, index_ = -1, buyCount_ = 0;
+    bool createResultTried_ = false;
     int attemptStart_ = -1;
     std::vector<uint64_t> triedVillagers_;
     HotbarStack giveItem_;

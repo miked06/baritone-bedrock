@@ -51,6 +51,369 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         try { fishing.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info("Fishing started: stand near water with a rod in your hotbar");
     }});
+    manager.add({{"useitem"}, "useitem", "Dev: right-click use the held item once (spawn eggs, bottles...)", [&bot](const Args& args) {
+        if (!args.empty()) throw CommandError("Usage: #useitem");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.runInTick([&bot] { bot.player().useHeldItem(); });
+        chat::info("Used held item");
+    }});
+    manager.add({{"cure"}, "cure; status; stop", "Cure the nearest zombie villager: splash weakness, feed a golden apple and wait for the cure (items must be in the inventory)", [&bot](const Args& args) {
+        auto& cure = bot.baritone().cure();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(cure.isActive() ? cure.displayName() : "Curing idle");
+            if (!cure.failure().empty()) chat::error(cure.failure());
+            return;
+        }
+        if (args.size() == 1 && args[0] == "stop") { cure.onLostControl(); chat::info("Curing stopped"); return; }
+        if (!args.empty()) throw CommandError("Usage: #cure; status; stop");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.cancelAll();
+        try { cure.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info("Curing started: stand near a zombie villager with a splash weakness potion and a golden apple");
+    }});
+    manager.add({{"autoeffects"}, "autoeffects on|off|status", "Manage effects: milk away negatives, drink fire resistance in the Nether, water breathing in water and night vision in darkness (setting autoEffects)", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #autoeffects on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Auto effects {} (fire resistance {}, water breathing {}, night vision {}, poison {})",
+                                   settings.autoEffects ? "on" : "off",
+                                   bot.player().valid() ? bot.player().effectAmplifier("fire_resistance") : -1,
+                                   bot.player().valid() ? bot.player().effectAmplifier("water_breathing") : -1,
+                                   bot.player().valid() ? bot.player().effectAmplifier("night_vision") : -1,
+                                   bot.player().valid() ? bot.player().effectAmplifier("poison") : -1));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #autoeffects on|off|status");
+        settings.autoEffects = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Auto effects {}", settings.autoEffects ? "on" : "off"));
+    }});
+    manager.add({{"pearl"}, "pearl <x> <y> <z>|status", "Throw an ender pearl at a target block with a simulated ballistic aim (~ offsets allowed); refuses lava/fire landings", [&bot](const Args& args) {
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(std::format("Pearl throw {}", bot.pearlBusy() ? "in progress" : "idle"));
+            return;
+        }
+        if (args.size() != 3) throw CommandError("Usage: #pearl <x> <y> <z> (use ~ for relative) or #pearl status");
+        const auto pos = bot.player().position();
+        const int cur[3] = {static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y)),
+                            static_cast<int>(std::floor(pos.z))};
+        int coords[3];
+        for (int i = 0; i < 3; ++i) {
+            const std::string& token = args[i];
+            coords[i] = !token.empty() && token[0] == '~'
+                            ? cur[i] + (token.size() > 1 ? parseInt(token.substr(1), "coordinate") : 0)
+                            : parseInt(token, "coordinate");
+        }
+        std::string error;
+        if (!bot.startPearlThrow({coords[0], coords[1], coords[2]}, error)) throw CommandError(error);
+        chat::info(std::format("Throwing a pearl at {},{},{}", coords[0], coords[1], coords[2]));
+    }});
+    manager.add({{"rule"}, "rule <add <trigger> <action...>|list|remove <index>|clear|on|off|status>", "Bind automations together (this session only): triggers health<N, hunger<N, invfull, hostile[:dist], item:<name>, noitem:<name>; actions eat, flee, stop, goto x y z, deposit <location> <item> <count>", [&bot](const Args& args) {
+        auto usage = [] { throw CommandError("Usage: #rule add <trigger> <action...> | list | remove <index> | clear | on | off | status"); };
+        if (args.empty() || args[0] == "status") {
+            chat::info(std::format("Rules {} ({} rule(s))", bot.rulesEnabled() ? "on" : "off", bot.rules().size()));
+            return;
+        }
+        if (args[0] == "on" || args[0] == "off") {
+            if (args.size() != 1) usage();
+            bot.setRulesEnabled(args[0] == "on");
+            chat::info(std::format("Rules {}", bot.rulesEnabled() ? "on" : "off"));
+            return;
+        }
+        if (args[0] == "clear") {
+            if (args.size() != 1) usage();
+            bot.clearRules();
+            chat::info("Rules cleared");
+            return;
+        }
+        if (args[0] == "list") {
+            if (args.size() != 1) usage();
+            if (bot.rules().empty()) chat::info("No rules");
+            for (std::size_t i = 0; i < bot.rules().size(); ++i) {
+                const auto& r = bot.rules()[i];
+                std::string extra;
+                if (r.action == "goto") extra = std::format(" {},{},{}", r.actionPos.x, r.actionPos.y, r.actionPos.z);
+                if (r.action == "deposit") extra = std::format(" {} {} {}", r.actionLocation, r.actionItem, r.actionCount);
+                chat::info(std::format("{}. {} -> {}{}", i, r.triggerText, r.action, extra));
+            }
+            return;
+        }
+        if (args[0] == "remove") {
+            if (args.size() != 2) usage();
+            if (!bot.removeRule(static_cast<std::size_t>(parseInt(args[1], "rule index"))))
+                throw CommandError("No rule at that index (see #rule list)");
+            chat::info("Rule removed");
+            return;
+        }
+        if (args[0] != "add" || args.size() < 3) usage();
+        Bot::Rule rule;
+        rule.triggerText = args[1];
+        const std::string& trig = args[1];
+        const auto normalizeItem = [](std::string item) {
+            if (item.find(':') == std::string::npos) item = "minecraft:" + item;
+            return item;
+        };
+        if (trig.starts_with("health<")) {
+            rule.triggerKind = 1;
+            rule.triggerValue = parseInt(trig.substr(7), "health threshold");
+            if (rule.triggerValue < 1 || rule.triggerValue > 20) throw CommandError("health threshold must be 1..20");
+        } else if (trig.starts_with("hunger<")) {
+            rule.triggerKind = 2;
+            rule.triggerValue = parseInt(trig.substr(7), "hunger threshold");
+            if (rule.triggerValue < 1 || rule.triggerValue > 20) throw CommandError("hunger threshold must be 1..20");
+        } else if (trig == "invfull") {
+            rule.triggerKind = 3;
+        } else if (trig == "hostile") {
+            rule.triggerKind = 4;
+            rule.triggerValue = 8;
+        } else if (trig.starts_with("hostile:")) {
+            rule.triggerKind = 4;
+            rule.triggerValue = parseInt(trig.substr(8), "hostile distance");
+            if (rule.triggerValue < 1 || rule.triggerValue > 64) throw CommandError("hostile distance must be 1..64");
+        } else if (trig.starts_with("noitem:")) {
+            rule.triggerKind = 6;
+            rule.triggerItem = normalizeItem(trig.substr(7));
+        } else if (trig.starts_with("item:")) {
+            rule.triggerKind = 5;
+            rule.triggerItem = normalizeItem(trig.substr(5));
+        } else {
+            throw CommandError("Unknown trigger: use health<N, hunger<N, invfull, hostile[:dist], item:<name> or noitem:<name>");
+        }
+        rule.action = args[2];
+        const Args rest(args.begin() + 3, args.end());
+        if (rule.action == "eat" || rule.action == "flee" || rule.action == "stop") {
+            if (!rest.empty()) throw CommandError(std::format("Action {} takes no arguments", rule.action));
+        } else if (rule.action == "goto") {
+            if (rest.size() != 3) throw CommandError("Usage: goto <x> <y> <z>");
+            const auto p = bot.player().position();
+            rule.actionPos = {parseCoord(rest[0], static_cast<int>(std::floor(p.x)), "x"),
+                              parseCoord(rest[1], static_cast<int>(std::floor(p.y)), "y"),
+                              parseCoord(rest[2], static_cast<int>(std::floor(p.z)), "z")};
+        } else if (rule.action == "deposit") {
+            if (rest.size() != 3) throw CommandError("Usage: deposit <location> <item> <count>");
+            if (!bot.baritone().storage().locations().contains(rest[0]))
+                throw CommandError(std::format("Unknown storage location: {}", rest[0]));
+            rule.actionLocation = rest[0];
+            rule.actionItem = normalizeItem(rest[1]);
+            rule.actionCount = parseInt(rest[2], "deposit count");
+            if (rule.actionCount < 1 || rule.actionCount > 2304) throw CommandError("deposit count must be 1..2304");
+        } else {
+            throw CommandError("Unknown action: use eat, flee, stop, goto <x> <y> <z> or deposit <location> <item> <count>");
+        }
+        bot.addRule(std::move(rule));
+        chat::info(std::format("Rule added: {} -> {}", trig, args[2]));
+    }});
+    manager.add({{"smith"}, "smith <station> <inputSlot> <materialSlot> [templateSlot] [repeats]|status", "Upgrade or trim an item at a registered smithing table (slots 0-35; template optional; repeats 1-64)", [&bot](const Args& args) {
+        auto& process = bot.baritone().smith();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Smithing in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Smithing complete" : "Smithing idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 5) throw CommandError("Usage: #smith <station> <inputSlot> <materialSlot> [templateSlot] [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the smithing table with #storage add first");
+        const int inputSlot = parseInt(args[1], "input slot"), materialSlot = parseInt(args[2], "material slot");
+        int templateSlot = -1, repeats = 1;
+        if (args.size() >= 4) templateSlot = parseInt(args[3], "template slot");
+        if (args.size() == 5) repeats = parseInt(args[4], "repeats");
+        if (inputSlot < 0 || inputSlot > 35 || materialSlot < 0 || materialSlot > 35 ||
+            templateSlot < -1 || templateSlot > 35 || repeats < 1 || repeats > 64)
+            throw CommandError("Slots must be 0..35 (template -1 or omitted) and repeats 1..64");
+        bot.cancelAll();
+        try { process.start(found->second, inputSlot, materialSlot, templateSlot, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Smithing {}x at {} (input slot {}, material slot {}{})", repeats, args[0], inputSlot, materialSlot,
+                               templateSlot >= 0 ? std::format(", template slot {}", templateSlot) : std::string{}));
+    }});
+    manager.add({{"stonecut"}, "stonecut <station> <inputSlot> <outputItem> [repeats]|status", "Cut stone-family blocks at a registered stonecutter (input slot 0-35)", [&bot](const Args& args) {
+        auto& process = bot.baritone().stonecut();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Stonecutting in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Stonecutting complete" : "Stonecutting idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 4) throw CommandError("Usage: #stonecut <station> <inputSlot> <outputItem> [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the stonecutter with #storage add first");
+        const int inputSlot = parseInt(args[1], "input slot");
+        const int repeats = args.size() == 4 ? parseInt(args[3], "repeats") : 1;
+        bot.cancelAll();
+        try { process.start(found->second, inputSlot, args[2], repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Stonecutting {}x {} at {} (input slot {})", repeats, args[2], args[0], inputSlot));
+    }});
+    manager.add({{"cartography"}, "cartography <station> <inputSlot> <additionalSlot> [repeats]|status", "Clone/zoom/lock a map at a registered cartography table (filled map + empty map/glass pane/compass; slots 0-35)", [&bot](const Args& args) {
+        auto& process = bot.baritone().cartography();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Cartography in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Cartography complete" : "Cartography idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 4) throw CommandError("Usage: #cartography <station> <inputSlot> <additionalSlot> [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the cartography table with #storage add first");
+        const int inputSlot = parseInt(args[1], "input slot"), additionalSlot = parseInt(args[2], "additional slot");
+        const int repeats = args.size() == 4 ? parseInt(args[3], "repeats") : 1;
+        bot.cancelAll();
+        try { process.start(found->second, inputSlot, additionalSlot, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Cartography {}x at {} (map slot {}, additional slot {})", repeats, args[0], inputSlot, additionalSlot));
+    }});
+    manager.add({{"brew"}, "brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]|status", "Brew potions at a registered brewing stand (blaze powder + ingredient + water bottles; slots 0-35)", [&bot](const Args& args) {
+        auto& process = bot.baritone().brew();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Brewing in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Brewing complete" : "Brewing idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 4 || args.size() > 5) throw CommandError("Usage: #brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the brewing stand with #storage add first");
+        const int fuelSlot = parseInt(args[1], "fuel slot"), ingredientSlot = parseInt(args[2], "ingredient slot"),
+                  bottleSlot = parseInt(args[3], "bottle slot");
+        const int repeats = args.size() == 5 ? parseInt(args[4], "repeats") : 1;
+        bot.cancelAll();
+        try { process.start(found->second, fuelSlot, ingredientSlot, bottleSlot, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Brewing {}x at {} (fuel slot {}, ingredient slot {}, bottles slot {})", repeats, args[0], fuelSlot, ingredientSlot, bottleSlot));
+    }});
+    manager.add({{"loom"}, "loom <station> <bannerSlot> <dyeSlot> [patternSlot] [patternId] [repeats]|status", "Apply a banner pattern at a registered loom (slots 0-35; pattern item and built-in pattern selection optional as mapped)", [&bot](const Args& args) {
+        auto& process = bot.baritone().loom();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Looming in progress: {}/{}", process.done(), process.done())
+                                           : (process.succeeded() ? "Looming complete" : "Looming idle"));
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() < 3 || args.size() > 6) throw CommandError("Usage: #loom <station> <bannerSlot> <dyeSlot> [patternSlot|-1] [patternId|-1] [repeats]; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        bot.prepareTasks();
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the loom with #storage add first");
+        const int bannerSlot = parseInt(args[1], "banner slot"), dyeSlot = parseInt(args[2], "dye slot");
+        int patternSlot = -1, patternId = -1, repeats = 1;
+        if (args.size() >= 4) patternSlot = parseInt(args[3], "pattern slot");
+        if (args.size() >= 5) patternId = parseInt(args[4], "pattern id");
+        if (args.size() == 6) repeats = parseInt(args[5], "repeats");
+        bot.cancelAll();
+        try { process.start(found->second, bannerSlot, dyeSlot, patternSlot, patternId, repeats); }
+        catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Looming {}x at {} (banner slot {}, dye slot {}{})", repeats, args[0], bannerSlot, dyeSlot,
+                               patternSlot >= 0 ? std::format(", pattern slot {}", patternSlot) : std::string{}));
+    }});
+    manager.add({{"riptide"}, "riptide <x> <y> <z>|status", "Launch yourself toward a target block with a riptide trident (must be in water holding a riptide trident; ~ offsets allowed); refuses lava/fire landings", [&bot](const Args& args) {
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(std::format("Riptide {}", bot.riptideBusy() ? "in progress" : "idle"));
+            return;
+        }
+        if (args.size() != 3) throw CommandError("Usage: #riptide <x> <y> <z> (use ~ for relative) or #riptide status");
+        const auto pos = bot.player().position();
+        const int cur[3] = {static_cast<int>(std::floor(pos.x)), static_cast<int>(std::floor(pos.y)),
+                            static_cast<int>(std::floor(pos.z))};
+        int coords[3];
+        for (int i = 0; i < 3; ++i) {
+            const std::string& token = args[i];
+            coords[i] = !token.empty() && token[0] == '~'
+                            ? cur[i] + (token.size() > 1 ? parseInt(token.substr(1), "coordinate") : 0)
+                            : parseInt(token, "coordinate");
+        }
+        std::string error;
+        if (!bot.startRiptideThrow({coords[0], coords[1], coords[2]}, error)) throw CommandError(error);
+        chat::info(std::format("Riptiding toward {},{},{}", coords[0], coords[1], coords[2]));
+    }});
+    manager.add({{"emergencyescape"}, "emergencyescape on|off|status", "Hazard reflexes: hop out of lava, swim up when drowning, break out of cobwebs/powder snow, place a block under a void fall; same as #set emergencyEscape", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #emergencyescape on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Emergency escape {}", settings.emergencyEscape ? "on" : "off"));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #emergencyescape on|off|status");
+        settings.emergencyEscape = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Emergency escape {}", settings.emergencyEscape ? "on" : "off"));
+    }});
+    manager.add({{"shieldassist"}, "shieldassist on|off|status", "Raise the offhand shield against nearby melee threats and incoming projectiles (the shield must be in the offhand; moving it back overrides until the threat clears); same as #set shieldAssist", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #shieldassist on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            int shieldSlot = -1;
+            for (int i = 0; i < 36; ++i)
+                if (bot.player().hotbar(i).name == "minecraft:shield") shieldSlot = i;
+            const bool offhandShield = bot.player().offhand().name == "minecraft:shield";
+            std::string where = "none found";
+            if (offhandShield) where = "offhand";
+            else if (shieldSlot >= 0) where = std::format("inventory slot {} (put it in the offhand with F to block)", shieldSlot);
+            chat::info(std::format("Shield assist {} (shield: {})", settings.shieldAssist ? "on" : "off", where));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #shieldassist on|off|status");
+        settings.shieldAssist = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Shield assist {}", settings.shieldAssist ? "on" : "off"));
+    }});
+    manager.add({{"autoequip"}, "autoequip on|off|status", "Automatically wear the best available armor, replacing worn pieces (mending preferred); same as #set autoEquip", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #autoequip on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            std::string worn;
+            static constexpr const char* names[] = {"helmet", "chestplate", "leggings", "boots"};
+            for (int slot = 0; slot < 4; ++slot) {
+                const auto piece = bot.player().armor(slot);
+                worn += std::format(" {}: {}{}", names[slot], piece.empty() ? "-" : piece.name,
+                                    piece.maxDamage > 0 ? std::format(" ({}/{}{})", piece.maxDamage - piece.damage, piece.maxDamage, piece.mending ? ", mending" : "") : "");
+            }
+            chat::info(std::format("Auto equip {} (worn:{})", settings.autoEquip ? "on" : "off", worn));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #autoequip on|off|status");
+        settings.autoEquip = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Auto equip {}", settings.autoEquip ? "on" : "off"));
+    }});
+    manager.add({{"autototem"}, "autototem on|off|status", "Keep a totem of undying in the offhand (refills it when missing or popped); same as #set autoTotem", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #autototem on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Auto totem {} (offhand: {})", settings.autoTotem ? "on" : "off",
+                                   bot.player().valid() ? bot.player().offhand().name : std::string("?")));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #autototem on|off|status");
+        settings.autoTotem = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Auto totem {}", settings.autoTotem ? "on: totems are kept in the offhand" : "off"));
+    }});
+    manager.add({{"deathrecovery"}, "deathrecovery on|off|status", "After respawning, walk back to the death location, pick up drops and re-equip the active loadout (setting deathRecovery)", [&bot](const Args& args) {
+        if (args.size() != 1) throw CommandError("Usage: #deathrecovery on|off|status");
+        auto& settings = baritone::Settings::get();
+        if (args[0] == "status") {
+            chat::info(std::format("Death recovery {}", settings.deathRecovery ? "on" : "off"));
+            return;
+        }
+        if (args[0] != "on" && args[0] != "off") throw CommandError("Usage: #deathrecovery on|off|status");
+        settings.deathRecovery = args[0] == "on";
+        bot.saveSettings();
+        chat::info(std::format("Death recovery {}", settings.deathRecovery ? "on: items are recovered automatically after respawn" : "off"));
+    }});
     manager.add({{"afk"}, "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)", [&bot](const Args& args) {
         if (args.size() != 1) throw CommandError("Usage: #afk on|off|status");
         if (args[0] == "on") { bot.setAfk(true); chat::info("AFK mode on: a small hop every ~10 seconds while nothing else runs"); }
@@ -699,7 +1062,7 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             else chat::info("Creative discard submitted; verify the normal server response and #inv before continuing");
         });
     }});
-    manager.add({{"craft"}, "craft <plan item count | auto station item count | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions", [&bot](const Args& args) {
+    manager.add({{"craft"}, "craft <plan item count | auto station item count [supply location] | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions; auto with supply fetches missing ingredients from a registered storage location first", [&bot](const Args& args) {
         if (args.size() == 1 && args[0] == "status") {
             auto& production = bot.baritone().production();
             chat::info((production.isActive() ? production.displayName() : "Recursive production idle") +
@@ -708,7 +1071,7 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         if (args.size() == 3 && args[0] == "plan") {
             bot.baritone().production().start(bot.recipeBook(), {}, args[1], parseInt(args[2], "additional output"), false); return;
         }
-        if (args.size() == 4 && args[0] == "auto") {
+        if ((args.size() == 4 || args.size() == 6) && args[0] == "auto") {
             bot.prepareTasks(); const auto& locations = bot.baritone().storage().locations();
             const auto found = locations.find(args[1]);
             if (found == locations.end()) throw CommandError("Register the crafting table with #storage add first");
@@ -716,6 +1079,15 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             const int count = parseInt(args[3], "additional output");
             if (count < 1 || count > 2304) throw CommandError("Additional output must be 1..2304");
             bot.cancelAll();
+            if (args.size() == 6) {
+                // Supply-aware crafting: withdraw missing ingredients from the
+                // named registered storage location first (the #produce path).
+                if (args[4] != "supply") throw CommandError("Usage: #craft auto <station> <item> <count> [supply <location>]");
+                if (!locations.contains(args[5])) throw CommandError("Unknown registered storage location: " + args[5]);
+                bot.baritone().produce().start(bot.recipeBook(), position, args[2], count, args[5]);
+                chat::info(std::format("Crafting {} with supply from {}; progress with #produce status", args[2], args[5]));
+                return;
+            }
             bot.baritone().production().start(bot.recipeBook(), position, args[2], count, true); return;
         }
         if (args.size()==1 && args[0]=="state") {
@@ -969,31 +1341,53 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         }
         throw CommandError("Usage: #storage add name x y z; remove name; list; inspect; withdraw|deposit name item [count]");
     }});
-    manager.add({{"animals"}, "animals <list|breed species count [radius]|harvest species count keep [radius]>", "Breed confirmed adults or harvest while preserving a minimum adult population", [&bot](const Args& args) {
+    manager.add({{"animals"}, "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name", [&bot](const Args& args) {
         if (!bot.player().valid()) throw CommandError("Enter a world first");
         if (args.size() == 1 && args[0] == "list") {
-            for (const auto& entity : bot.player().entities()) if (!entity.isItem && !entity.isPlayer)
-                chat::info(std::format("{} id {}: age {}, breeding {}, position {:.1f} {:.1f} {:.1f}", entity.type, entity.id,
+            for (const auto& entity : bot.player().entities()) if (!entity.isItem && !entity.isPlayer) {
+                const std::string named = entity.customName.empty() ? std::string{} : std::format(", name \"{}\"", entity.customName);
+                chat::info(std::format("{} id {}{}: age {}, breeding {}, position {:.1f} {:.1f} {:.1f}", entity.type, entity.id, named,
                     !entity.baby ? "unknown" : *entity.baby ? "baby" : "adult", !entity.inLove ? "unknown" : *entity.inLove ? "in love" : "not in love", entity.position.x, entity.position.y, entity.position.z));
+            }
             return;
         }
         if (args.size() >= 3 && (args[0] == "breed" || args[0] == "harvest")) {
             bool harvest = args[0] == "harvest";
-            if ((!harvest && args.size() != 3 && args.size() != 4) || (harvest && args.size() != 4 && args.size() != 5)) throw CommandError("Usage: #animals breed species count [radius]; #animals harvest species count keep [radius]");
-            int radius = args.size() == (harvest ? 5 : 4) ? parseInt(args.back(), "radius") : 16;
+            // optional trailing filters: name:<text> (custom name), adult (no-op here)
+            std::string nameFilter;
+            Args clean{args[0], args[1], args[2]};
+            for (std::size_t i = 3; i < args.size(); ++i) {
+                if (args[i].starts_with("name:") && args[i].size() > 5) nameFilter = args[i].substr(5);
+                else if (args[i] == "adult") { /* adults are already the only targets */ }
+                else if (args[i] == "baby") throw CommandError("baby targeting is not available for #animals (try #follow entity <type> baby)");
+                else clean.push_back(args[i]);
+            }
+            if ((!harvest && clean.size() != 3 && clean.size() != 4) || (harvest && clean.size() != 4 && clean.size() != 5)) throw CommandError("Usage: #animals breed species count [radius] [name:<text>]; #animals harvest species count keep [radius] [name:<text>]");
+            int radius = clean.size() == (harvest ? 5 : 4) ? parseInt(clean.back(), "radius") : 16;
             bot.cancelAll();
-            bot.baritone().animals().start(args[1], harvest, parseInt(args[2], "count"), harvest ? parseInt(args[3], "minimum kept adults") : 2, radius);
+            bot.baritone().animals().start(clean[1], harvest, parseInt(clean[2], "count"), harvest ? parseInt(clean[3], "minimum kept adults") : 2, radius, nameFilter);
             return;
         }
         throw CommandError("Usage: #animals list|breed|harvest");
     }});
-    manager.add({{"breed"}, "breed <species> <babies> [radius]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory", [&bot](const Args& args) {
+    manager.add({{"breed"}, "breed <species> <babies> [radius] [name:<text>]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory; name: restricts to animals with that custom name", [&bot](const Args& args) {
         if (!bot.player().valid()) throw CommandError("Enter a world first");
-        if (args.size() < 2 || args.size() > 3) throw CommandError("Usage: #breed <cow|mooshroom|sheep|chicken|pig|rabbit> <babies 1..64> [radius 1..64]");
-        const int babies = parseInt(args[1], "baby count"), radius = args.size() == 3 ? parseInt(args[2], "radius") : 16;
+        if (args.size() < 2) throw CommandError("Usage: #breed <cow|mooshroom|sheep|chicken|pig|rabbit> <babies 1..64> [radius 1..64] [name:<text>]");
+        const int babies = parseInt(args[1], "baby count");
+        int radius = 16;
+        bool radiusSet = false;
+        std::string nameFilter;
+        for (std::size_t i = 2; i < args.size(); ++i) {
+            if (args[i].starts_with("name:") && args[i].size() > 5) nameFilter = args[i].substr(5);
+            else if (args[i] == "adult") { /* adults are the only breeders */ }
+            else if (args[i] == "baby") throw CommandError("#breed targets adults (babies are the goal, not the breeders)");
+            else if (!radiusSet) { radius = parseInt(args[i], "radius"); radiusSet = true; }
+            else throw CommandError("Usage: #breed <species> <babies> [radius] [name:<text>]");
+        }
         bot.cancelAll();
-        try { bot.baritone().animals().startBreeding(args[0], babies, radius); } catch (const std::exception& error) { throw CommandError(error.what()); }
-        chat::info(std::format("Breeding {} until {} baby(ies) are born", args[0], babies));
+        try { bot.baritone().animals().startBreeding(args[0], babies, radius, nameFilter); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Breeding {} until {} baby(ies) are born{}", args[0], babies,
+                               nameFilter.empty() ? std::string{} : std::format(" (named \"{}\")", nameFilter)));
     }});
     manager.add({{"survival"}, "survival <on|off|home x y z|threshold food health>", "Eat safe food, retreat from nearby hostiles and return home for supplies", [&bot](const Args& args) {
         auto& assistant = bot.baritone().survival();

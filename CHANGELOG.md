@@ -2,11 +2,23 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
-## 1.15.1
-
-Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Breaking fix, verified in game on 1.26.7101.0:
+## Unreleased
 
 - Breaking now holds the real left mouse button (through the game's mouse queue: pressed at the crosshair center, renewed every tick, released cleanly — including on unload), so the game itself breaks the block under the crosshair with its crack stages and swing animation. Previously the bot called the GameMode destroy functions directly every tick: blocks broke, but the swing animation restarted instead of playing through (the "packet mine" look), and any tick where the aim wobbled called stop+start and wiped the block's damage, leaving the bot stuck against blocks that never broke. Block-interact aims are now precise (no per-tick random look offsets while breaking/placing), the breaking target is ray-traced from the steady target rotation instead of the lagging player rotation, a brief aim miss no longer drops the block, and the held face is latched in the player context. With `blockFreeLook` (camera stays free) or an unfocused game window the crosshair is not the bot's, so breaking falls back to the direct destroy calls. Verified in game: held deepslate breaks in 16 ticks against 17 theoretical, `#mine` tunnel runs complete, and `#mine diamond` breaks blocks with the game's own animation while the game window has focus.
+
+## 1.16.0
+
+Windows x64 release for **Minecraft Bedrock 26.71**, package `1.26.7101.0`. Survival automation batch, mostly verified live in game on 1.26.7101.0:
+
+- `#autototem` (setting `autoTotem`): keeps a totem in the offhand (`offhand_items` network slot 1) and refills it after a pop.
+- Automatic effects: milk against negative effects, fire resistance in the Nether, water breathing underwater, night vision underground/outside the Overworld (MobEffectInstance stride 0xA8, amplifier int32 at +0x20 on 26.71).
+- Auto-equip best armor from the main inventory (elytra never replaced), shield assist raising an offhand shield against incoming melee/projectiles, emergency escape from lava/drowning/cobweb/powder snow and empty-air clutch.
+- Death recovery: on respawn the bot returns to the death waypoint, picks up the drops, then re-equips the active loadout. `#cure` (zombie-villager cure cycle with splash weakness + golden apple) is implemented; full in-game cure confirmation is still pending.
+- `#pearl <x> <y> <z>`: simulated ender-pearl throw with lava/fire landing refusal. `#riptide <target>`: held-charge trident launch from water with real-boost confirmation.
+- Advanced entity filters: `#follow` accepts `baby|adult`, `name:<text>`, `dist:<n>`; `#breed`/`#animals` accept `name:<text>`.
+- `#rule <trigger> <action>`: session rules (`health<N`, `hunger<N`, `invfull`, `hostile[:dist]`, `item:`/`noitem:` -> `eat|flee|stop|goto|deposit`), evaluated on rising edges with a cooldown.
+- `#craft auto ... supply <place>`: missing ingredients are fetched from a registered storage container first (`SupplyProductionProcess`), verified live (logs -> planks -> sticks).
+- Station processes `#smith`, `#stonecut`, `#loom`: registered-station opening and screen-path tap deposits confirmed by server receipts (smithing slots 51/52/53, stonecutter input slot 3, loom banner/dye slots 9/10; loom controller vtable 0x105F5A30). Known limitations: smithing result take, stonecutter recipe selection and loom pattern selection/CraftLoom take are implemented as clean-stop stubs pending native mapping (see `docs/NATIVE_MODULE_NOTES.md`).
 
 ## 1.15.0
 
