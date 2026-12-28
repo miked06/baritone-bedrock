@@ -42,12 +42,14 @@ void LookBehavior::tick() {
     randomYawOffset_ += random * s.randomLooking113;
 }
 
-Rotation LookBehavior::peekRotation(const Rotation& target, const Rotation& prev) const {
+Rotation LookBehavior::peekRotation(const Rotation& target, const Rotation& prev, bool precise) const {
     float desiredYaw = target.yaw;
     float desiredPitch = target.pitch;
     if (desiredPitch == prev.pitch) desiredPitch = nudgeToLevel(desiredPitch);
-    desiredYaw += static_cast<float>(randomYawOffset_);
-    desiredPitch += static_cast<float>(randomPitchOffset_);
+    if (!precise) {
+        desiredYaw += static_cast<float>(randomYawOffset_);
+        desiredPitch += static_cast<float>(randomPitchOffset_);
+    }
     Rotation r{calculateMouseMove(prev.yaw, desiredYaw), calculateMouseMove(prev.pitch, desiredPitch)};
     r.pitch = std::clamp(r.pitch, -90.f, 90.f);
     return r;
@@ -62,7 +64,14 @@ void LookBehavior::updateTarget(const Rotation& target, bool blockInteract, bool
     else mode = Mode::Client;
 
     Applied out;
-    out.player = peekRotation(target, current);
+    // Block interactions (forceRotations) aim at precise targets — a crop
+    // hitbox can be a few pixels tall, and the per-tick random offsets
+    // (randomLooking113 ±1°+) move the aim off it between the process's
+    // isLookingAt check and the game's raycast for the click. Java clicks
+    // in the same tick it checks; our synthetic clicks are fed on the next
+    // mouse poll, by when the jitter has re-rolled. Drop the jitter for
+    // block-interact aims only (free-look movement keeps it).
+    out.player = peekRotation(target, current, blockInteract);
     // smoothing buffers of the wanted rotations (Java onPlayerUpdate POST)
     smoothYaw_.push_back(target.yaw);
     smoothPitch_.push_back(target.pitch);

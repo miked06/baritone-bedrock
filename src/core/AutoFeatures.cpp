@@ -993,6 +993,10 @@ bool Bot::tickPearlThrow() {
         const Rotation rot = player.rotation();
         float dyaw = std::abs(rot.yaw - pearlWanted_.yaw);
         while (dyaw > 180.f) dyaw -= 360.f;
+        if (ticks_ % 20 == 0)
+            logger::debug("pearl aim: rot {:.2f},{:.2f} wanted {:.2f},{:.2f} dyaw {:.2f} dpitch {:.2f} held {}",
+                          rot.yaw, rot.pitch, pearlWanted_.yaw, pearlWanted_.pitch, dyaw,
+                          std::abs(rot.pitch - pearlWanted_.pitch), player.hotbar(player.selectedSlot()).name);
         if (dyaw < 1.0f && std::abs(rot.pitch - pearlWanted_.pitch) < 1.0f) {
             releaseControl();  // stand still so the throw is not skewed by movement
             pearlThrowPos_ = player.position();

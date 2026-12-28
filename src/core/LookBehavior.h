@@ -33,7 +33,7 @@ public:
     const std::optional<Applied>& applied() const { return applied_; }
 
 private:
-    baritone::Rotation peekRotation(const baritone::Rotation& target, const baritone::Rotation& prev) const;
+    baritone::Rotation peekRotation(const baritone::Rotation& target, const baritone::Rotation& prev, bool precise = false) const;
 
     std::optional<Applied> applied_;
     std::deque<float> smoothYaw_, smoothPitch_;

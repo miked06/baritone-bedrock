@@ -239,6 +239,7 @@ private:
         int slotA, slotB;
         uint64_t started;
         int count = 0;
+        bool triedCreative = false, triedSurvival = false;
     };
     std::optional<OpeningMove> openingMove_;
     bool creativeInventoryPending_ = false;

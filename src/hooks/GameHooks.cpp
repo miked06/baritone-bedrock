@@ -295,10 +295,27 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
         }
         if (g_pressedButton) {
             if (GetTickCount64() - g_pressedAt < kClickHoldMs) return;
-            feed(device, static_cast<char>(g_pressedButton), 0, x, y, 0, 0, 0, false);
+            // Release at the crosshair too: releasing at the MouseDevice's
+            // stale coordinates can land over the hotbar, where the game
+            // swallows the click — block uses (bone meal, planting) that
+            // resolve on release then never fire, while air uses (pearl)
+            // still work from the press alone.
+            const auto [cx, cy] = clientCenter(x, y);
+            feed(device, static_cast<char>(g_pressedButton), 0, cx, cy, 0, 0, 0, false);
             g_pressedButton = 0;
         } else if (int button = g_clickRequest.exchange(0)) {
             const auto [cx, cy] = clientCenter(x, y);  // stale device coords can land on the hotbar and be swallowed
+            {
+                static std::atomic<uint64_t> clickCounter{0};
+                if (++clickCounter % 50 == 1) {
+                    const sdk::HitResult* hit = Bot::get().player().level() ? Bot::get().player().level()->hitResult() : nullptr;
+                    const bool readable = hit && mem::isReadable(hit, sizeof(sdk::HitResult));
+                    logger::debug("clickRequest: button {} center {},{} device {},{} gamehit type={} block {} {} {} face {}",
+                                  button, cx, cy, x, y, readable ? static_cast<int>(hit->type) : -1,
+                                  readable ? hit->block.x : 0, readable ? hit->block.y : 0, readable ? hit->block.z : 0,
+                                  readable ? static_cast<int>(hit->face) : -1);
+                }
+            }
             feed(device, static_cast<char>(button), 1, cx, cy, 0, 0, 0, false);
             g_pressedButton = button;
             g_pressedAt = GetTickCount64();

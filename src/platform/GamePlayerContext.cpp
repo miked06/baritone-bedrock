@@ -377,8 +377,16 @@ bool GamePlayerContext::inventoryMove(int slotA, int slotB, int count) {
         // 26.60: the server only exposes InventoryContainer while its screen is open.
         // Use the normal open/close flow; never pretend a refused move succeeded locally.
         openingMove_ = OpeningMove{slotA, slotB, tick_, count};
-        if (isCreative()) creativeInventoryPending_ = true;
-        else player_->openInventory();
+        // isCreative() misses GameType::Default (5): in a creative-default
+        // world the survival open below never produces a container manager.
+        // advanceInventoryOpen retries with the other path on timeout.
+        if (isCreative()) {
+            openingMove_->triedCreative = true;
+            creativeInventoryPending_ = true;
+        } else {
+            openingMove_->triedSurvival = true;
+            player_->openInventory();
+        }
         return true;
     }
     auto snapshot=sdk::snapshotContainerTransfer(*player_,sdk::inventorySlotRef(slotA),sdk::inventorySlotRef(slotB));
@@ -406,6 +414,23 @@ void GamePlayerContext::advanceInventoryOpen() {
         if (id) { Move pending{id,move.slotA,move.slotB,tick_}; pending.snapshot=std::move(snapshot); pending.count=move.count; pending.fromCount=fromCount; pending.toCount=toCount; moves_.push_back(std::move(pending)); }
         else closeOwnedInventory();
     } else if (tick_ - move.started > 100) {
+        // The chosen open path produced no container manager (e.g.
+        // GameType::Default players routed down the wrong branch): retry
+        // once with the other path before cancelling the move.
+        if (!openingMove_->triedCreative) {
+            openingMove_->triedCreative = true;
+            openingMove_->started = tick_;
+            creativeInventoryPending_ = true;
+            logger::debug("Inventory screen did not open via survival path; retrying via creative path");
+            return;
+        }
+        if (!openingMove_->triedSurvival) {
+            openingMove_->triedSurvival = true;
+            openingMove_->started = tick_;
+            player_->openInventory();
+            logger::debug("Inventory screen did not open via creative path; retrying via survival path");
+            return;
+        }
         openingMove_.reset();
         logger::warn("Inventory screen did not open; move cancelled");
     }
