@@ -308,6 +308,8 @@ private:
     bool controlling_ = false;
     int rightClickTimer_ = 0;
     int breakDelay_ = 0;  // blockBreakSpeed
+    int breakHoldGap_ = 0;  // consecutive ticks without ClickLeft while a break is held
+    std::optional<baritone::BlockPos> breakPos_;  // block held by the mouse-hold break
     int flightStopTicks_ = 0;
 
     void* lastPlayer_ = nullptr;

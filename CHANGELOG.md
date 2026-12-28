@@ -2,6 +2,12 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.15.1
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Breaking fix, verified in game on 1.26.7101.0:
+
+- Breaking now holds the real left mouse button (through the game's mouse queue: pressed at the crosshair center, renewed every tick, released cleanly — including on unload), so the game itself breaks the block under the crosshair with its crack stages and swing animation. Previously the bot called the GameMode destroy functions directly every tick: blocks broke, but the swing animation restarted instead of playing through (the "packet mine" look), and any tick where the aim wobbled called stop+start and wiped the block's damage, leaving the bot stuck against blocks that never broke. Block-interact aims are now precise (no per-tick random look offsets while breaking/placing), the breaking target is ray-traced from the steady target rotation instead of the lagging player rotation, a brief aim miss no longer drops the block, and the held face is latched in the player context. With `blockFreeLook` (camera stays free) or an unfocused game window the crosshair is not the bot's, so breaking falls back to the direct destroy calls. Verified in game: held deepslate breaks in 16 ticks against 17 theoretical, `#mine` tunnel runs complete, and `#mine diamond` breaks blocks with the game's own animation while the game window has focus.
+
 ## 1.15.0
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`. Breeding, enchanting-table inputs and villager trading screens verified in game on 1.26.7101.0:

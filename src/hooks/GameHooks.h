@@ -13,6 +13,10 @@ bool install();
 // update: pressed then released one update later, like a real click.
 void requestClick(int button);
 void holdUseItem(int milliseconds);
+// Hold the left mouse button down (renewed every tick by the bot while it
+// wants to break a block) so the game itself breaks the block under the
+// crosshair — with its own crack/swing animation — instead of packets.
+void holdBreak(int milliseconds);
 // For the next `ms` milliseconds, right click on the first frame the game targets a block.
 void autoUseWhileTargeting(int ms);
 // Physical mouse events consumed by #click; polled only on the game frame thread.

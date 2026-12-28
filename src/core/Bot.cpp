@@ -122,6 +122,9 @@ void Bot::cancelAll() {
 
 void Bot::releaseControl() {
     look_.clear();
+    breakHoldGap_ = 0;
+    breakPos_.reset();
+    gamehooks::holdBreak(0);
     input_.clear();
     input_.setControlling(false);
     if (player_.valid()) player_.stopBreaking();
@@ -839,16 +842,78 @@ void Bot::applyOutput(const baritone::MovementState& out, bool active) {
     }
     if (player_.slotChangePending()) {
         player_.stopBreaking();
+        breakHoldGap_ = 0;
+        breakPos_.reset();
         return;  // the server doesn't know about the new held item yet
     }
-    // Java BlockBreakHelper: after a block that took several ticks, wait blockBreakSpeed ticks
-    // (minus the base delay of 1) before hitting the next one
-    if (breakDelay_ > 0) {
-        --breakDelay_;
-    } else if (out.input(BInput::ClickLeft) && hit) {
-        if (player_.startOrContinueBreaking(hit->pos, hit->face)) breakDelay_ = baritone::Settings::get().blockBreakSpeed - 1;
+    // Breaking must look like a held mouse button: the game itself breaks
+    // the block under the crosshair (crack stages and swing included).
+    // Calling the GameMode destroy functions directly every tick broke the
+    // block, but the swing animation restarted instead of playing through.
+    // So hold the real left button down (renewed each tick) whenever the
+    // camera is forced onto the target — the default for block interacts.
+    // Ray-tracing the player's rotation made the crosshair hop to a
+    // neighbouring block whenever the aim wobbled or lagged a tick, and
+    // every hop wiped the block's damage, so trace the steady target
+    // rotation the movement asked for, and hold through a tick or two
+    // without ClickLeft (aim gate missed) instead of dropping the block.
+    // With blockFreeLook (camera stays free) or an unfocused window the
+    // crosshair is not ours, so fall back to the direct destroy calls.
+    auto breakHit = hit;
+    if (out.target.rotation && out.target.forceRotations) {
+        baritone::Rotation wanted{out.target.rotation->yaw, std::clamp(out.target.rotation->pitch, -90.f, 90.f)};
+        breakHit = baritone::rayTrace(bsi, player_.eyePosition(), wanted, player_.blockReachDistance());
+    }
+    const baritone::Settings& settings = baritone::Settings::get();
+    bool mouseHold = gameWindowInForeground() && !player_.isGliding() && !(settings.freeLook && settings.blockFreeLook);
+    if (mouseHold) {
+        if (breakPos_) platform::WorldTracker::get().refreshAround(*breakPos_, 0);
+        bool latchAlive = false;
+        if (breakPos_) {
+            const auto& p = bsi.props(breakPos_->x, breakPos_->y, breakPos_->z);
+            baritone::Vec3d centre = baritone::blockCenter(bsi, *breakPos_);
+            double reach = player_.blockReachDistance() + 1.0;
+            latchAlive = p.type != baritone::BlockType::Air && (player_.eyePosition() - centre).lengthSq() <= reach * reach;
+        }
+        if (out.input(BInput::ClickLeft) && (breakHit || latchAlive)) {
+            if (breakHit) breakPos_ = breakHit->pos;
+            gamehooks::holdBreak(150);  // renewed every tick while breaking
+            breakHoldGap_ = 0;
+        } else if (latchAlive && breakHoldGap_ < 3) {
+            ++breakHoldGap_;  // finger still held through a brief aim miss
+            gamehooks::holdBreak(150);
+        } else {
+            breakPos_.reset();
+            breakHoldGap_ = 0;
+            gamehooks::holdBreak(0);
+        }
     } else {
-        player_.stopBreaking();
+        gamehooks::holdBreak(0);
+        breakPos_.reset();
+        std::optional<baritone::BlockHit> held;
+        if (player_.breakingPos() && player_.breakingFace()) {
+            const baritone::BlockPos& heldPos = *player_.breakingPos();
+            const auto& heldProps = bsi.props(heldPos.x, heldPos.y, heldPos.z);
+            baritone::Vec3d centre = baritone::blockCenter(bsi, heldPos);
+            double reach = player_.blockReachDistance() + 1.0;
+            if (heldProps.type != baritone::BlockType::Air && (player_.eyePosition() - centre).lengthSq() <= reach * reach)
+                held = baritone::BlockHit{heldPos, *player_.breakingFace(), centre};
+        }
+        // Java BlockBreakHelper: after a block that took several ticks, wait blockBreakSpeed ticks
+        // (minus the base delay of 1) before hitting the next one
+        if (breakDelay_ > 0) {
+            --breakDelay_;
+        } else if (out.input(BInput::ClickLeft) && (held || breakHit)) {
+            const baritone::BlockHit& target = held ? *held : *breakHit;
+            if (player_.startOrContinueBreaking(target.pos, target.face)) breakDelay_ = baritone::Settings::get().blockBreakSpeed - 1;
+            breakHoldGap_ = 0;
+        } else if (held && breakHoldGap_ < 3) {
+            ++breakHoldGap_;  // finger still held through a brief aim miss
+            if (player_.startOrContinueBreaking(held->pos, held->face)) breakDelay_ = baritone::Settings::get().blockBreakSpeed - 1;
+        } else {
+            breakHoldGap_ = 0;
+            player_.stopBreaking();
+        }
     }
     if (rightClickTimer_ > 0) rightClickTimer_--;
     if (out.input(BInput::ClickRight) && !out.input(BInput::ClickLeft) && hit && rightClickTimer_ == 0) {

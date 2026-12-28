@@ -42,12 +42,17 @@ void LookBehavior::tick() {
     randomYawOffset_ += random * s.randomLooking113;
 }
 
-Rotation LookBehavior::peekRotation(const Rotation& target, const Rotation& prev) const {
+Rotation LookBehavior::peekRotation(const Rotation& target, const Rotation& prev, bool precise) const {
     float desiredYaw = target.yaw;
     float desiredPitch = target.pitch;
     if (desiredPitch == prev.pitch) desiredPitch = nudgeToLevel(desiredPitch);
-    desiredYaw += static_cast<float>(randomYawOffset_);
-    desiredPitch += static_cast<float>(randomPitchOffset_);
+    // Block-interact aims (breaking/placing) are precise: the per-tick random
+    // offsets would swing the crosshair off the block between ticks, making
+    // the raycast hop to a neighbour and restarting the block's damage.
+    if (!precise) {
+        desiredYaw += static_cast<float>(randomYawOffset_);
+        desiredPitch += static_cast<float>(randomPitchOffset_);
+    }
     Rotation r{calculateMouseMove(prev.yaw, desiredYaw), calculateMouseMove(prev.pitch, desiredPitch)};
     r.pitch = std::clamp(r.pitch, -90.f, 90.f);
     return r;
@@ -62,7 +67,7 @@ void LookBehavior::updateTarget(const Rotation& target, bool blockInteract, bool
     else mode = Mode::Client;
 
     Applied out;
-    out.player = peekRotation(target, current);
+    out.player = peekRotation(target, current, blockInteract);
     // smoothing buffers of the wanted rotations (Java onPlayerUpdate POST)
     smoothYaw_.push_back(target.yaw);
     smoothPitch_.push_back(target.pitch);

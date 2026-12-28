@@ -28,6 +28,7 @@ namespace {
 
 DWORD g_updateThread = 0;  // the thread running MinecraftGame::_update (logged with the mouse thread)
 std::atomic<uint64_t> g_holdUseUntil{0};
+std::atomic<uint64_t> g_holdBreakUntil{0};
 
 // manualAutoTool vtable detours, defined further below.
 void ensureGameModeHooks();
@@ -216,6 +217,44 @@ bool targetingBlock() {
     return dx * dx + dy * dy + dz * dz <= reach * reach;
 }
 
+// Center of the largest visible window of this process, in client pixels.
+// The MouseDevice's stored coordinates go stale (they do not follow cursor
+// warps), and a stale point over the hotbar makes the game swallow synthetic
+// clicks; a breaking click must land on the crosshair, i.e. the center.
+std::pair<short, short> clientCenter(short fallbackX, short fallbackY) {
+    static std::pair<short, short> cached{0, 0};
+    if (cached.first > 0 && cached.second > 0) return cached;
+    struct Ctx {
+        DWORD pid;
+        HWND best;
+        LONG bestArea;
+    } ctx{GetCurrentProcessId(), nullptr, 0};
+    EnumWindows(
+        [](HWND hwnd, LPARAM lp) {
+            auto* c = reinterpret_cast<Ctx*>(lp);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
+            RECT rc{};
+            if (GetClientRect(hwnd, &rc)) {
+                const LONG area = (rc.right - rc.left) * (rc.bottom - rc.top);
+                if (area > c->bestArea) {
+                    c->bestArea = area;
+                    c->best = hwnd;
+                }
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+    if (ctx.best) {
+        RECT rc{};
+        GetClientRect(ctx.best, &rc);
+        cached = {static_cast<short>((rc.right - rc.left) / 2), static_cast<short>((rc.bottom - rc.top) / 2)};
+        return cached;
+    }
+    return {fallbackX, fallbackY};
+}
+
 bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
     hooks::Guard guard;
     // Feed bot clicks BEFORE the original poll: the game drains/processes the
@@ -237,9 +276,27 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
                 g_pressedButton = 2; g_pressedAt = GetTickCount64(); return;
             }
         }
+        if (GetTickCount64() < g_holdBreakUntil.load()) {
+            // Left button held for breaking: press once at the crosshair and
+            // keep it down while the bot renews the hold every tick. The
+            // game then breaks the block itself (crack stages, swing).
+            if (g_pressedButton == 2) return;
+            if (!g_pressedButton) {
+                const auto [cx, cy] = clientCenter(x, y);
+                feed(device, 1, 1, cx, cy, 0, 0, 0, false);
+                g_pressedButton = 1;
+                g_pressedAt = GetTickCount64();
+            }
+            return;
+        }
         if (g_pressedButton) {
             if (GetTickCount64() - g_pressedAt < kClickHoldMs) return;
-            feed(device, static_cast<char>(g_pressedButton), 0, x, y, 0, 0, 0, false);
+            if (g_pressedButton == 1) {
+                const auto [cx, cy] = clientCenter(x, y);
+                feed(device, 1, 0, cx, cy, 0, 0, 0, false);
+            } else {
+                feed(device, static_cast<char>(g_pressedButton), 0, x, y, 0, 0, 0, false);
+            }
             g_pressedButton = 0;
         } else if (int button = g_clickRequest.exchange(0)) {
             feed(device, static_cast<char>(button), 1, x, y, 0, 0, 0, false);
@@ -429,6 +486,7 @@ void tickManualToolRestore() {
 
 void requestClick(int button) { g_clickRequest = button; }
 void holdUseItem(int milliseconds) { g_holdUseUntil = milliseconds > 0 ? GetTickCount64() + milliseconds : 0; }
+void holdBreak(int milliseconds) { g_holdBreakUntil = milliseconds > 0 ? GetTickCount64() + milliseconds : 0; }
 
 void autoUseWhileTargeting(int ms) { g_autoUseUntil = GetTickCount64() + ms; }
 
@@ -448,6 +506,16 @@ std::optional<SelectionClick> pollSelectionClick() {
 }
 
 void uninstallGameModeHooks() {
+    g_holdBreakUntil = 0;
+    if (g_pressedButton == 1 && g_feed) {  // never leave the game thinking LMB is held
+        auto* device = reinterpret_cast<uint8_t*>(sigs::MouseDevice_instance.address);
+        if (device) {
+            short x = *reinterpret_cast<int16_t*>(device + 4), y = *reinterpret_cast<int16_t*>(device + 6);
+            const auto [cx, cy] = clientCenter(x, y);
+            g_feed(device, 1, 0, cx, cy, 0, 0, 0, false);
+        }
+        g_pressedButton = 0;
+    }
     restoreGameModeVtable();
     g_manualTool = {};
 }

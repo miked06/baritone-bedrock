@@ -26,6 +26,7 @@ public:
     void bind(sdk::LocalPlayer* player, sdk::BlockSource* region) {
         if (player != player_) {  // a new (or no) player: nothing is being broken or moved
             breaking_.reset();
+            breakingFace_.reset();
             moves_.clear();
             openingMove_.reset();
             creativeInventoryPending_ = false;
@@ -51,6 +52,7 @@ public:
     // transaction and disconnect us, so clicks wait for this to be false.
     bool slotChangePending() const override { return tick_ - slotChangedAt_ < 3; }
     const std::optional<baritone::BlockPos>& breakingPos() const { return breaking_; }
+    const std::optional<baritone::Direction>& breakingFace() const { return breakingFace_; }
 
     bool valid() const override { return player_ != nullptr; }
     bool requestDisconnect() override { disconnectRequested_ = valid(); return disconnectRequested_; }
@@ -176,6 +178,7 @@ private:
     void advanceCraft();
     void advanceContainer();
     std::optional<baritone::BlockPos> breaking_;
+    std::optional<baritone::Direction> breakingFace_;  // face the held break started on
     uint64_t tick_ = 100;
     uint64_t slotChangedAt_ = 0;
 

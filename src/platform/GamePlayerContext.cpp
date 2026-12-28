@@ -797,6 +797,7 @@ bool GamePlayerContext::startOrContinueBreaking(const BlockPos& pos, baritone::D
         // hit, so this shows when moving on to the next block): Java's break delay starts now
         WorldTracker::get().refreshAround(*breaking_, 1);
         breaking_.reset();
+        breakingFace_.reset();
         hitTicks_ = 0;
         return true;
     }
@@ -805,20 +806,26 @@ bool GamePlayerContext::startOrContinueBreaking(const BlockPos& pos, baritone::D
         if (breaking_) gm->stopDestroyBlock(toSdk(*breaking_));
         gm->startDestroyBlock(toSdk(pos), f, destroyed);
         breaking_ = pos;
+        breakingFace_ = face;
         hitTicks_ = 1;
     } else {
-        gm->continueDestroyBlock(toSdk(pos), f, player_->stateVector()->pos, destroyed);
+        // Keep hitting the face the break started on: a raycast that lands
+        // on another face of the same block this tick must not restart it.
+        gm->continueDestroyBlock(toSdk(pos), static_cast<sdk::Face>(breakingFace_.value_or(face)),
+                                 player_->stateVector()->pos, destroyed);
         ++hitTicks_;
         if (!destroyed && isAirNow(pos)) {
             destroyed = true;
             WorldTracker::get().refreshAround(pos, 1);
             breaking_.reset();
+            breakingFace_.reset();
             hitTicks_ = 0;
             return true;
         }
     }
     if (destroyed) {
         breaking_.reset();
+        breakingFace_.reset();
         WorldTracker::get().refreshAround(pos, 1);
         bool multiTick = hitTicks_ > 1;
         hitTicks_ = 0;
@@ -828,9 +835,11 @@ bool GamePlayerContext::startOrContinueBreaking(const BlockPos& pos, baritone::D
 }
 
 void GamePlayerContext::stopBreaking() {
+    gamehooks::holdBreak(0);  // mouse-hold breaking has no packet state to clear
     if (!breaking_) return;
     player_->gameMode()->stopDestroyBlock(toSdk(*breaking_));
     breaking_.reset();
+    breakingFace_.reset();
 }
 
 void GamePlayerContext::useItemOn(const BlockPos& pos, baritone::Direction face, const Vec3d&) {
