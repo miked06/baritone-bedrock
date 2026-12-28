@@ -28,13 +28,13 @@ private:
     enum class Phase { Open, Banner, BannerReceipt, Dye, DyeReceipt, Pattern, PatternReceipt,
                        Select, Take, Close, Return };
     Phase phase_ = Phase::Open;
-    bool active_ = false, succeeded_ = false, takeSent_ = false;
+    bool active_ = false, succeeded_ = false, takeSent_ = false, selectSent_ = false;
     std::string failure_;
     BlockPos station_{}, origin_{};
     int bannerSlot_ = 0, dyeSlot_ = 0, patternSlot_ = -1, patternId_ = -1, repeats_ = 1, done_ = 0;
     int ticks_ = 0, phaseTicks_ = 0, takeSlot_ = -1;
     HotbarStack banner_, dye_, pattern_, expectedOutput_;
     std::optional<ContainerSlot> slotFor(int kind) const;  // 0 banner, 1 dye, 2 pattern item, 3 result
-    void next(Phase phase) { phase_ = phase; phaseTicks_ = 0; takeSent_ = false; takeSlot_ = -1; }
+    void next(Phase phase) { phase_ = phase; phaseTicks_ = 0; takeSent_ = false; selectSent_ = false; takeSlot_ = -1; }
 };
 }

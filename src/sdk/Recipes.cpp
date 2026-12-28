@@ -7,6 +7,7 @@
 #include <Windows.h>
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -905,11 +906,31 @@ bool screenSelectTrial(LocalPlayer& player, const std::string& name, int index) 
     return false;
 }
 
-// Built-in pattern selection still needs the controller model layout mapped.
+// Built-in pattern selection: LoomContainerManagerController::setSelectedPattern
+// (non-virtual, RVA 0x7E31F70 on 26.71). It bounds-checks the index against
+// mFilteredPatterns (controller+0xC8 vector), stores the registry id at
+// controller+0xE0, rebuilds the result preview (mResultItemPreview at +0x110,
+// mResultPatternNameId at +0x190) and refreshes the result container. The
+// loom screen's _updateVisualPatternItem (0x14FE5D0) calls it exactly this
+// way (rcx = [sctrl+0x12D0], edx = collection index), so calling it with the
+// pinned controller (vtable + vt11 already validated by loomController) and
+// the GUI/filtered index reproduces a pattern-button click.
 bool selectLoomPattern(LocalPlayer& player, int patternId) {
-    (void)player;
-    (void)patternId;
-    return false;
+    if (patternId < 0) return false;
+    auto* control = loomController(player);
+    logger::debug("selectLoomPattern: control {} pattern {}", control, patternId);
+    if (!control) return false;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const auto fnAddr = base + 0x7E31F70;
+    static constexpr uint8_t expected[12] = {0x55, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xB8, 0x00, 0x00, 0x00, 0x48};
+    if (!mem::isReadable(reinterpret_cast<const void*>(fnAddr), sizeof(expected)) ||
+        memcmp(reinterpret_cast<const void*>(fnAddr), expected, sizeof(expected)) != 0) {
+        logger::debug("selectLoomPattern: setSelectedPattern prologue mismatch, refusing call");
+        return false;
+    }
+    using Fn = void(__fastcall*)(void*, int);
+    reinterpret_cast<Fn>(fnAddr)(control, patternId);
+    return true;
 }
 
 namespace {

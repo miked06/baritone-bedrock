@@ -150,15 +150,35 @@ std::optional<PathingCommand> LoomProcess::onTick(bool failed, bool safe) {
         return pause;
     }
     if (phase_ == Phase::Select) {
-        // Built-in pattern selection is still being mapped; when a pattern id
-        // was requested, select it, then wait for the result preview.
-        if (patternId_ >= 0 && phaseTicks_ >= 6 && !p.selectLoomPattern(patternId_)) {
-            if (phaseTicks_ > 120) return fail(std::format("Loom pattern {} could not be selected", patternId_));
+        if (patternId_ < 0) {
+            if (phaseTicks_ > 160) return fail("No loom pattern selected: pass a pattern id (0..31 for the built-in grid)");
             return pause;
         }
-        auto result = slotFor(3);
-        if (result && !result->stack.empty()) {
-            expectedOutput_ = result->stack;
+        if (!selectSent_) {
+            if (phaseTicks_ < 6) return pause;
+            if (!p.selectLoomPattern(patternId_)) {
+                if (phaseTicks_ > 120) return fail(std::format("Loom pattern {} could not be selected", patternId_));
+                return pause;
+            }
+            selectSent_ = true;
+            return pause;
+        }
+        // The patterned preview lives in the controller (mResultItemPreview
+        // at +0x110); the result container model itself stays empty.
+        const HotbarStack preview = p.loomPreview();
+        if (!preview.empty()) {
+            auto bannerIn = slotFor(0);
+            auto dyeIn = slotFor(1);
+            if (!bannerIn || !dyeIn || bannerIn->stack.count != 1 || dyeIn->stack.count != 1 ||
+                !sameItem(bannerIn->stack, banner_) || !sameItem(dyeIn->stack, dye_))
+                return fail("Loom inputs changed after the result appeared");
+            if (patternSlot_ >= 0) {
+                auto patIn = slotFor(2);
+                if (!patIn || patIn->stack.count != 1 || !sameItem(patIn->stack, pattern_))
+                    return fail("Loom pattern item changed after the result appeared");
+            }
+            expectedOutput_ = preview;
+            baritone_.logDirect(std::format("Loom preview: {} (pattern {})", preview.name, patternId_));
             next(Phase::Take);
             return pause;
         }
@@ -167,28 +187,30 @@ std::optional<PathingCommand> LoomProcess::onTick(bool failed, bool safe) {
     }
     if (phase_ == Phase::Take) {
         if (!takeSent_) {
-            auto result = slotFor(3);
-            if (!result || result->stack.empty()) {
+            const HotbarStack preview = p.loomPreview();
+            if (preview.empty()) {
                 if (phaseTicks_ > 120) return fail("Loom result disappeared before it could be taken");
                 return pause;
             }
-            if (result->stack.name != expectedOutput_.name) return fail("Loom result changed before taking");
+            if (!sameItem(preview, expectedOutput_)) return fail("Loom result changed before taking");
             int dest = -1;
             for (int i = 0; i < 36 && dest < 0; ++i)
                 if (p.hotbar(i).empty()) dest = i;
             if (dest < 0) return fail("No free inventory slot for the loom result");
-            if (!p.transferContainerItem(*result, {"player", dest, true, {}}, 1))
-                return fail("Could not submit the loom result take");
+            // Native take through handleTakeAll: the loom helper builds the
+            // CraftLoom request from the preview; raw transfers are refused.
+            if (!p.loomTake(dest)) {
+                if (phaseTicks_ > 120) return fail("Could not submit the loom result take");
+                return pause;
+            }
             takeSent_ = true;
             takeSlot_ = dest;
             return pause;
         }
-        if (p.transferState() == TransferState::Rejected) return fail(p.transferError());
-        if (phaseTicks_ > 180) return fail("Loom result take was not confirmed");
-        if (p.inventoryMovePending()) return pause;
-        auto after = slotFor(3);
+        if (phaseTicks_ > 200) return fail("Loom result take was not confirmed");
         const HotbarStack landed = p.hotbar(takeSlot_);
-        if (!after || !after->stack.empty() || landed.name != expectedOutput_.name) return pause;
+        if (!sameItem(landed, expectedOutput_) || landed.count != 1) return pause;
+        if (!p.loomPreview().empty()) return pause;
         ++done_;
         takeSent_ = false;
         takeSlot_ = -1;

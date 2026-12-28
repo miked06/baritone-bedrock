@@ -73,7 +73,9 @@ bool selectStonecutterRecipe(LocalPlayer& player, const std::string& outputItem)
 // slot 11); the controller is identified in the manager callback map.
 std::vector<int> loomTapDeposit(LocalPlayer& player, const std::string& srcCollection, int srcIndex,
                                 const std::string& dstCollection, int dstIndex, int count);
-// Selects a built-in loom pattern by GUI entry id (0..63); still being mapped.
+// Selects a loom pattern by GUI/filtered index via the controller's
+// setSelectedPattern (non-virtual RVA 0x7E31F70 on 26.71, bounds-checked
+// against mFilteredPatterns; 0..31 for the built-in grid).
 bool selectLoomPattern(LocalPlayer& player, int patternId);
 // Dev: log the loom controller/model layout (pattern-selection mapping).
 void loomDump(LocalPlayer& player, const std::string& tag);
@@ -83,6 +85,7 @@ void stationDump(LocalPlayer& player, const std::string& tag);
 // Dev: trial a screen-controller selection (slots 57+53) with a raw
 // (name, index) pair on the top screen, for mapping loom/cartography picks.
 bool screenSelectTrial(LocalPlayer& player, const std::string& name, int index);
+
 // Smithing/loom result preview: an ItemStackBase embedded in the controller
 // (smithing +0xF0, loom +0x110; returned by getTakeableItemStackBase slot 8
 // for the result collection). The result container model itself stays empty.
