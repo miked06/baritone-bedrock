@@ -42,7 +42,8 @@ private:
     std::optional<PathingCommand> fail(std::string reason);
     std::optional<PathingCommand> succeed(std::string reason);
     const EntityInfo* findTarget(const PlayerContext& player) const;
-    bool aimAt(const Vec3d& point, bool safe);
+    bool aimAt(const Vec3d& point, bool safe, double tolerance = 15.0);
+    Vec3d splashAimPoint() const;
 };
 
 }  // namespace baritone
