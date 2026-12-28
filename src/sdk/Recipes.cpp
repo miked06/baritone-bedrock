@@ -1107,7 +1107,9 @@ std::vector<int> smithingTapDeposit(LocalPlayer& player, const std::string& srcC
     struct SelectedSlotInfo { const Slot* slot; int progressiveTake; int padding; };
     SelectedSlotInfo selected{&source, count, 0};
     CaptureScope scope(ids);
-    mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    const bool handled = mem::callVirtual<bool, const SelectedSlotInfo&, const Slot&>(control, 11, selected, dst);
+    logger::debug("smithingTapDeposit: control {} src {}:{} dst {}:{} handlePlaceAll -> {} captured {}",
+                  control, srcCollection, srcIndex, dstCollection, dstIndex, handled, ids.size());
     return ids;
 }
 
