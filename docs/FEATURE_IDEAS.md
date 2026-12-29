@@ -43,7 +43,7 @@ native function relocated in the current game dump first (see
 | Breeding-pen management | Full pen loop: feed from stock, wait for babies to grow, harvest, deposit. Builds on `#breed`/`#animals`. | M |
 | Visible production queue | Multi-step queue editor in the control panel, persistent between sessions (extends `#task`/`#workflow`). | M |
 | Storage sorting by category | Named category maps (ores, food, wood...) with expected-slot auto-labels, on top of `#storage sort`. | S |
-| Farm collection loop | Pickup loop for items/XP around a zone, returning to the start point. | S |
+| Farm collection loop | **Implemented and live-verified (2026-12-29):** `#collect [radius] [items...]` walks to matching drops within the radius of the start point, returns to the centre when the zone is empty and keeps scanning (new drops included) until `#collect stop`; unreachable drops are blacklisted for three minutes after a path failure. Verified live with Q-dropped items (targeting, radius exclusion and pickup counting confirmed). Note creative-mode item magnet pulls nearby drops straight back into the inventory, so staging drops for tests needs them thrown beyond magnet range. | S |
 | Improved fishing | Catch handling after `#fish`: cook, sort and deposit catches automatically. | S |
 
 ## P2 — movement & pathfinding

@@ -9,6 +9,7 @@
 #include "baritone/process/CustomGoalProcess.h"
 #include "baritone/process/ElytraProcess.h"
 #include "baritone/process/ExploreProcess.h"
+#include "baritone/process/CollectProcess.h"
 #include "baritone/process/FarmProcess.h"
 #include "baritone/process/FollowProcess.h"
 #include "baritone/process/GetToBlockProcess.h"
@@ -75,6 +76,7 @@ public:
     FollowProcess& follow() { return follow_; }
     ExploreProcess& explore() { return explore_; }
     FarmProcess& farm() { return farm_; }
+    CollectProcess& collect() { return collect_; }
     BuilderProcess& builder() { return builder_; }
     ElytraProcess& elytra() { return elytra_; }
     PauseProcess& pauser() { return pause_; }
@@ -138,6 +140,7 @@ private:
     FollowProcess follow_;
     ExploreProcess explore_;
     FarmProcess farm_;
+    CollectProcess collect_;
     BuilderProcess builder_;
     PauseProcess pause_;
     SurvivalProcess survival_;

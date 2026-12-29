@@ -727,6 +727,40 @@ void registerAll(CommandManager& manager, Bot& bot) {
         chat::info(std::format("Farm loop started at {} {}: depositing at '{}', growth wait {}s", feetPos(player).x, feetPos(player).z, args[0], waitSeconds));
     }});
 
+    manager.add({{"collect"}, "collect [radius] [items...]|stop|status", "Pickup loop: collect dropped items within radius of your position (all drops or the listed items), return to the centre when the zone is empty and keep scanning until stopped", [&bot](const Args& args) {
+        auto& process = bot.baritone().collect();
+        if (args.size() == 1 && args[0] == "stop") {
+            process.onLostControl();
+            chat::info(std::format("Collection stopped ({} drop(s) picked up)", process.picked()));
+            return;
+        }
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive()
+                           ? std::format("Collecting around {} {}: {} drop(s) picked up", process.center().x, process.center().z, process.picked())
+                           : std::format("Collection idle ({} drop(s) picked up)", process.picked()));
+            return;
+        }
+        auto& player = requirePlayer();
+        int radius = 0;
+        std::vector<std::string> items;
+        std::size_t first = 0;
+        if (!args.empty()) {
+            const std::string& head = args[0];
+            const bool numeric = !head.empty() && std::all_of(head.begin(), head.end(), [](unsigned char c) { return std::isdigit(c); });
+            if (numeric) {
+                radius = parseInt(head, "radius");
+                first = 1;
+            }
+        }
+        for (std::size_t i = first; i < args.size(); ++i) items.push_back(args[i]);
+        if (radius < 0 || radius > 256) throw CommandError("Radius must be 0..256 (0 = unlimited)");
+        bot.prepareTasks();
+        process.collect(feetPos(player), radius, items, true);
+        chat::info(std::format("Collection started at {} {} (radius {}, {})", feetPos(player).x, feetPos(player).z,
+                               radius == 0 ? "unlimited" : std::to_string(radius),
+                               items.empty() ? "all drops" : std::format("{} item type(s)", items.size())));
+    }});
+
     // ---- cache (Baritone: find, repack, blacklist) ----
     manager.add({{"find"}, "find <block> [block...]", "Show known block locations (loaded chunks and cache)",
                  [](const Args& args) {

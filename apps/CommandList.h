@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 142> panelCommands{{
+inline constexpr std::array<PanelCommand, 143> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -27,6 +27,7 @@ inline constexpr std::array<PanelCommand, 142> panelCommands{{
     {"calc", "calc <x> [y] <z> | clear", "Preview a path and its required block actions without moving"},
     {"cartography", "cartography <station> <inputSlot> <additionalSlot> [repeats]|status", "Clone/zoom/lock a map at a registered cartography table (filled map + empty map/glass pane/compass; slots 0-35)"},
     {"click", "click [cancel|here]", "Choose a goal or drag a selection using the crosshair and mouse buttons"},
+    {"collect", "collect [radius] [items...]|stop|status", "Pickup loop: collect dropped items within radius of your position (all drops or the listed items), return to the centre when the zone is empty and keep scanning until stopped"},
     {"come", "come", "Come to the camera position (the player)"},
     {"complete", "complete [command or setting prefix...]", "Suggest commands, settings and arguments"},
     {"construction", "construction <plan|start> [temporary|permanent] [supportBlock] [depth] | checkpoint | recover", "Plan foundations, inspect or recover a checkpointed build"},

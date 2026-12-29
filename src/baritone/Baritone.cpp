@@ -20,6 +20,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
       follow_(*this),
       explore_(*this),
       farm_(*this),
+      collect_(*this),
       builder_(*this),
       pause_(*this),
       survival_(*this),
@@ -61,6 +62,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
     control_.registerProcess(&follow_);
     control_.registerProcess(&explore_);
     control_.registerProcess(&farm_);
+    control_.registerProcess(&collect_);
     control_.registerProcess(&builder_);
     control_.registerProcess(&pause_);
     control_.registerProcess(&survival_);
