@@ -20,7 +20,10 @@ public:
     void save(const std::filesystem::path& file) const;
     void start(const std::string& location, std::string item, int count, bool withdraw, bool returnToStart = true);
     void scan(const std::string& location, bool returnToStart = true, bool skipWorkstations = false);
-    void sort(const std::string& location, bool returnToStart = true);
+    // categories orders the sort groups (first match wins per item);
+    // empty keeps the plain alphabetical sort.
+    void sort(const std::string& location, bool returnToStart = true, std::vector<std::string> categories = {});
+    static const std::vector<std::string>& knownCategories();
     const std::map<std::string, StorageObservation>& observations() const { return observations_; }
     bool isActive() override;
     bool isTemporary() const override { return true; }
@@ -40,6 +43,7 @@ private:
     std::optional<PlannedMove> sortMove(const std::vector<ContainerSlot>& slots);
     std::map<std::string, StorageObservation> observations_;
     std::deque<PlannedMove> sortMoves_;
+    std::vector<std::string> sortCategories_;
     ContainerSlot sentSource_, sentTarget_;
     int sourceAfter_ = 0, targetAfter_ = 0, operations_ = 0, warmup_ = 0;
     bool refreshAttempted_ = false, refreshClosing_ = false;

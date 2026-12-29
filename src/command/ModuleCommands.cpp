@@ -1296,7 +1296,7 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         bot.baritone().shulker().start(slot - 1, args[2], count, position);
         chat::info(std::format("Preparing a portable withdrawal at {}", position));
     }});
-    manager.add({{"storage"}, "storage <add|remove|list|open|inspect|scan|find|sort|withdraw|deposit>", "Register containers, transfer supplies and return to the interrupted task", [&bot](const Args& args) {
+    manager.add({{"storage"}, "storage <add|remove|list|open|inspect|scan|find|sort [categories...]|categories|withdraw|deposit>", "Register containers, transfer supplies and return to the interrupted task", [&bot](const Args& args) {
         bot.prepareTasks(); auto& storage = bot.baritone().storage();
         if (args.size() == 2 && args[0] == "find") {
             const auto item = baritone::BlockFilter::normalize(args[1]); std::size_t found = 0;
@@ -1307,9 +1307,21 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             chat::info(std::format("{} last-seen matches; #storage scan all refreshes registered containers", found)); return;
         }
         if (args.size() == 2 && args[0] == "scan") { bot.baritone().logistics().survey(args[1] == "all" ? "" : args[1]); return; }
-        if (args.size() == 2 && args[0] == "sort") {
+        if (args.size() >= 2 && args[0] == "sort") {
             if (bot.baritone().logistics().isActive() || (bot.baritone().workshop().isActive() || bot.baritone().produce().isActive() || bot.baritone().production().executing())) throw CommandError("Finish current production/logistics first");
-            storage.sort(args[1]); return;
+            std::vector<std::string> categories;
+            for (std::size_t i = 2; i < args.size(); ++i) {
+                const auto& known = baritone::StorageProcess::knownCategories();
+                if (std::ranges::find(known, args[i]) == known.end()) throw CommandError("Unknown sort category: " + args[i]);
+                categories.push_back(args[i]);
+            }
+            storage.sort(args[1], true, categories); return;
+        }
+        if (args.size() == 1 && args[0] == "categories") {
+            std::string list;
+            for (const auto& category : baritone::StorageProcess::knownCategories()) list += (list.empty() ? "" : ", ") + category;
+            chat::info("Sort categories (in order): " + list);
+            return;
         }
         if (args.size()==2 && args[0]=="open") {
             if ((bot.baritone().workshop().isActive() || bot.baritone().produce().isActive() || bot.baritone().production().executing()) || bot.baritone().logistics().isActive()) throw CommandError("Stop production/logistics before opening another container");

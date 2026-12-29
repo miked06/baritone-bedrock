@@ -128,7 +128,7 @@ inline constexpr std::array<PanelCommand, 143> panelCommands{{
     {"stationdump", "stationdump [tag]", "Dev: log open-container controllers and views"},
     {"stonecut", "stonecut <station> <inputSlot> <outputItem> [repeats]|status", "Cut stone-family blocks at a registered stonecutter (input slot 0-35)"},
     {"stop", "stop", "Stop all bot activity"},
-    {"storage", "storage <add|remove|list|open|inspect|scan|find|sort|withdraw|deposit>", "Register containers, transfer supplies and return to the interrupted task"},
+    {"storage", "storage <add|remove|list|open|inspect|scan|find|sort [categories...]|categories|withdraw|deposit>", "Register containers, transfer supplies and return to the interrupted task"},
     {"surface", "surface", "Go up to the surface"},
     {"survival", "survival <on|off|home x y z|threshold food health>", "Eat safe food, retreat from nearby hostiles and return home for supplies"},
     {"swap", "swap <slot> <slot> [local|server]", "Dev: swap inventory slots (0-8 hotbar, 9-35 main inventory); local/server: one side only"},

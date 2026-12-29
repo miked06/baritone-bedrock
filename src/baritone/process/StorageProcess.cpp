@@ -55,7 +55,7 @@ void StorageProcess::begin(const std::string& location, bool returnToStart) {
     onLostControl(); target_ = found->second; origin_ = baritone_.playerFeet();
     location_ = location; return_ = returnToStart; remaining_ = requested_ = 0;
     succeeded_ = false; failure_.clear(); active_ = true; timeout_ = operations_ = warmup_ = 0;
-    refreshAttempted_ = refreshClosing_ = false; sortMoves_.clear();
+    refreshAttempted_ = refreshClosing_ = false; sortMoves_.clear(); sortCategories_.clear();
     skipWorkstations_ = false;
 }
 void StorageProcess::scan(const std::string& location, bool returnToStart, bool skipWorkstations) {
@@ -63,7 +63,81 @@ void StorageProcess::scan(const std::string& location, bool returnToStart, bool 
     mode_ = Mode::Scan;
     skipWorkstations_ = skipWorkstations;
 }
-void StorageProcess::sort(const std::string& location, bool returnToStart) { begin(location, returnToStart); mode_ = Mode::Sort; }
+namespace {
+// Named sort categories for #storage sort: an item's group is the first
+// category (in user-given order) whose name-pattern rules match it.
+bool endsWith(std::string_view s, std::string_view suffix) {
+    return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix;
+}
+bool startsWith(std::string_view s, std::string_view prefix) { return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix; }
+bool inSet(std::string_view n, std::initializer_list<const char*> names) {
+    for (const char* name : names)
+        if (n == name) return true;
+    return false;
+}
+bool itemInCategory(std::string_view fullName, std::string_view category) {
+    const std::size_t colon = fullName.rfind(':');
+    const std::string_view n = colon == std::string_view::npos ? fullName : fullName.substr(colon + 1);
+    if (category == "ores")
+        return inSet(n, {"diamond", "emerald", "coal", "lapis_lazuli", "redstone", "quartz", "amethyst_shard", "echo_shard",
+                         "netherite_ingot", "netherite_scrap", "ancient_debris", "iron_ingot", "gold_ingot", "copper_ingot",
+                         "iron_nugget", "gold_nugget", "raw_iron", "raw_gold", "raw_copper"}) ||
+               endsWith(n, "_ore") || startsWith(n, "raw_");
+    if (category == "wood")
+        return inSet(n, {"stick", "bamboo", "bamboo_block", "chest", "barrel", "crafting_table"}) || endsWith(n, "_log") ||
+               endsWith(n, "_planks") || endsWith(n, "_wood") || endsWith(n, "_stem") || endsWith(n, "_hyphae");
+    if (category == "food")
+        return startsWith(n, "cooked_") ||
+               inSet(n, {"bread", "apple", "golden_apple", "enchanted_golden_apple", "melon_slice", "sweet_berries", "glow_berries",
+                         "carrot", "golden_carrot", "potato", "baked_potato", "beetroot", "cookie", "cake", "pumpkin_pie",
+                         "mushroom_stew", "rabbit_stew", "suspicious_stew", "honey_bottle", "chorus_fruit", "beef", "porkchop",
+                         "chicken", "mutton", "rabbit", "cod", "salmon", "tropical_fish", "pufferfish", "rotten_flesh", "dried_kelp"});
+    if (category == "tools")
+        return inSet(n, {"bow", "crossbow", "shield", "trident", "elytra", "mace", "fishing_rod", "shears", "flint_and_steel",
+                         "compass", "recovery_compass", "clock", "spyglass", "brush", "lead"}) ||
+               endsWith(n, "_sword") || endsWith(n, "_pickaxe") || endsWith(n, "_axe") || endsWith(n, "_shovel") ||
+               endsWith(n, "_hoe") || endsWith(n, "_helmet") || endsWith(n, "_chestplate") || endsWith(n, "_leggings") ||
+               endsWith(n, "_boots") || endsWith(n, "_horse_armor");
+    if (category == "redstone")
+        return inSet(n, {"redstone", "repeater", "comparator", "piston", "sticky_piston", "observer", "dispenser", "dropper",
+                         "hopper", "lever", "redstone_torch", "tnt", "daylight_detector", "tripwire_hook", "redstone_lamp",
+                         "target"}) ||
+               endsWith(n, "_rail") || endsWith(n, "_minecart") || endsWith(n, "_pressure_plate") || endsWith(n, "_button");
+    if (category == "nature")
+        return inSet(n, {"bone_meal", "egg", "leather", "feather", "gunpowder", "slime_ball", "sugar_cane", "seagrass", "kelp",
+                         "string", "snowball", "spider_eye", "honeycomb", "turtle_egg", "phantom_membrane"}) ||
+               endsWith(n, "_sapling") || endsWith(n, "_seeds") || endsWith(n, "_flower") || endsWith(n, "_coral") ||
+               endsWith(n, "_mushroom") || endsWith(n, "_vines") || endsWith(n, "_roots") || endsWith(n, "_fungus") ||
+               endsWith(n, "_grass") || endsWith(n, "_fern");
+    // blocks (default grouping for anything construction-like)
+    return inSet(n, {"stone", "cobblestone", "mossy_cobblestone", "dirt", "grass_block", "gravel", "sand", "red_sand", "clay",
+                     "obsidian", "netherrack", "soul_sand", "soul_soil", "end_stone", "prismarine", "dark_prismarine", "sea_lantern",
+                     "ice", "packed_ice", "blue_ice", "snow_block", "pumpkin", "melon", "mud", "moss_block", "calcite", "tuff",
+                     "deepslate", "blackstone", "basalt", "smooth_stone", "sandstone", "red_sandstone", "glowstone", "quartz_block",
+                     "bricks", "bookshelf", "lantern", "soul_lantern", "torch", "soul_torch"}) ||
+           endsWith(n, "_concrete") || endsWith(n, "_concrete_powder") || endsWith(n, "_terracotta") || endsWith(n, "_wool") ||
+           endsWith(n, "_glass") || endsWith(n, "_slab") || endsWith(n, "_stairs") || endsWith(n, "_wall") ||
+           endsWith(n, "_bricks") || endsWith(n, "_brick") || endsWith(n, "_leaves") || endsWith(n, "_door") ||
+           endsWith(n, "_trapdoor") || endsWith(n, "_fence") || endsWith(n, "_fence_gate") || endsWith(n, "_sign") ||
+           endsWith(n, "_bed") || endsWith(n, "_carpet") || endsWith(n, "_banner");
+}
+int categoryRankOf(const std::string& itemName, const std::vector<std::string>& categories) {
+    for (std::size_t i = 0; i < categories.size(); ++i)
+        if (itemInCategory(itemName, categories[i])) return static_cast<int>(i);
+    return static_cast<int>(categories.size());
+}
+}  // namespace
+
+const std::vector<std::string>& StorageProcess::knownCategories() {
+    static const std::vector<std::string> categories{"ores", "wood", "food", "blocks", "tools", "redstone", "nature"};
+    return categories;
+}
+
+void StorageProcess::sort(const std::string& location, bool returnToStart, std::vector<std::string> categories) {
+    begin(location, returnToStart);
+    mode_ = Mode::Sort;
+    sortCategories_ = std::move(categories);
+}
 void StorageProcess::onLostControl() {
     baritone_.player().closeOwnedContainer(); active_ = waiting_ = closing_ = false;
 }
@@ -125,8 +199,11 @@ std::optional<StorageProcess::PlannedMove> StorageProcess::sortMove(const std::v
     }
     for (std::size_t to = 0; to < storage.size(); ++to) {
         std::size_t best = to;
+        const auto orderOf = [&](const ContainerSlot& slot) {
+            return std::pair{categoryRankOf(slot.stack.name, sortCategories_), slot.stack.name};
+        };
         for (std::size_t from = to + 1; from < storage.size(); ++from)
-            if (!storage[from].stack.empty() && (storage[best].stack.empty() || storage[from].stack.name < storage[best].stack.name)) best = from;
+            if (!storage[from].stack.empty() && (storage[best].stack.empty() || orderOf(storage[from]) < orderOf(storage[best]))) best = from;
         if (best == to) continue;
         const auto a = storage[to], b = storage[best];
         if (a.stack.empty()) return PlannedMove{b, a, b.stack.count};
