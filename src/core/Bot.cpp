@@ -41,6 +41,7 @@ bool Bot::start() {
     gather_ = std::make_unique<baritone::GatherProcess>(*baritone_);
     farmLoop_ = std::make_unique<baritone::FarmLoopProcess>(*baritone_);
     fishSession_ = std::make_unique<baritone::FishSessionProcess>(*baritone_);
+    penLoop_ = std::make_unique<baritone::PenLoopProcess>(*baritone_);
     baritone::Baritone::setNotifier([](const std::string& msg, bool error) { notify::show("Baritone", msg, error); });
     baritone::debugSink() = [](const std::string& line) { logger::debug("{}", line); };
     player_.setToolPolicy([this](const baritone::HotbarStack& stack) { return !baritone_ || baritone_->maintenance().permits(stack); });
@@ -72,6 +73,7 @@ void Bot::stop() {
     if (gather_) gather_->stop();
     if (farmLoop_) farmLoop_->stop();
     if (fishSession_) fishSession_->stop();
+    if (penLoop_) penLoop_->stop();
     {
         std::lock_guard lock(diagnosticMutex_);
         diagnosticsStopped_ = true;
@@ -124,6 +126,7 @@ void Bot::cancelAll() {
     if (gather_) gather_->stop();
     if (farmLoop_) farmLoop_->stop();
     if (fishSession_) fishSession_->stop();
+    if (penLoop_) penLoop_->stop();
     afkEnabled_ = false;
     biomeSearch_.clear();
     resetAutoFeatures();
@@ -572,6 +575,7 @@ void Bot::onTick(void* level) {
         tickGather();
         if (farmLoop_ && farmLoop_->active()) farmLoop_->tick();
         if (fishSession_ && fishSession_->active()) fishSession_->tick();
+        if (penLoop_ && penLoop_->active()) penLoop_->tick();
         tickConstructionJournal();
     }
     if(assistEnabled_ && ticks_%10==0) {

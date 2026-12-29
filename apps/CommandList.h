@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 143> panelCommands{{
+inline constexpr std::array<PanelCommand, 144> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -89,6 +89,7 @@ inline constexpr std::array<PanelCommand, 143> panelCommands{{
     {"pause", "pause", "Pause the bot until #resume"},
     {"paused", "paused", "Show whether the bot is paused"},
     {"pearl", "pearl <x> <y> <z>|status", "Throw an ender pearl at a target block with a simulated ballistic aim (~ offsets allowed); refuses lava/fire landings"},
+    {"pen", "pen <species> <depositLoc> [babies] [keep] [radius] [growSeconds]|stop|status", "Breeding-pen loop: breed the herd, wait for babies to grow, harvest adults down to the kept population, deposit products at a registered chest, repeat (species: cow, mooshroom, sheep, chicken, pig, rabbit)"},
     {"perf", "perf [on|off|reset]", "Dev: capture bounded frame, tick and overlay timing samples"},
     {"pickup", "pickup [item...]", "Pick up dropped items (all or the specified types)"},
     {"place", "place <dx> <dy> <dz>", "Dev: place a block (relative to feet)"},

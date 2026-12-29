@@ -85,6 +85,38 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         session.start(deposit, cook, threshold, trash);
         chat::info("Fishing started: stand near water with a rod in your hotbar");
     }});
+    manager.add({{"pen"}, "pen <species> <depositLoc> [babies] [keep] [radius] [growSeconds]|stop|status", "Breeding-pen loop: breed the herd, wait for babies to grow, harvest adults down to the kept population, deposit products at a registered chest, repeat (species: cow, mooshroom, sheep, chicken, pig, rabbit)", [&bot](const Args& args) {
+        auto& loop = bot.penLoopProcess();
+        if (args.size() == 1 && args[0] == "stop") {
+            loop.stop();
+            chat::info(std::format("Pen loop stopped ({} cycle(s), {} babies bred, {} harvested)", loop.cycles(), loop.babiesBred(), loop.harvested()));
+            return;
+        }
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(loop.active() ? std::format("Pen loop running: {} cycle(s), {} babies bred, {} harvested", loop.cycles(), loop.babiesBred(), loop.harvested())
+                                     : std::format("Pen loop idle ({} cycle(s) done)", loop.cycles()));
+            if (!loop.failure().empty()) chat::error(loop.failure());
+            return;
+        }
+        if (args.size() < 2 || args.size() > 6) throw CommandError("Usage: #pen <species> <depositLoc> [babies] [keep] [radius] [growSeconds]; stop; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        const auto& locations = bot.baritone().storage().locations();
+        if (!locations.contains(args[1])) throw CommandError("Register the deposit chest with #storage add first");
+        const int babies = args.size() >= 3 ? parseInt(args[2], "babies") : 4;
+        const int keep = args.size() >= 4 ? parseInt(args[3], "keep") : 4;
+        const int radius = args.size() >= 5 ? parseInt(args[4], "radius") : 16;
+        const int growSeconds = args.size() >= 6 ? parseInt(args[5], "grow seconds") : 1500;
+        if (babies < 1 || babies > 64 || keep < 2 || keep > 256 || radius < 1 || radius > 64 || growSeconds < 5 || growSeconds > 7200)
+            throw CommandError("Babies 1..64, keep 2..256, radius 1..64, grow seconds 5..7200");
+        bot.cancelAll();
+        bot.prepareTasks();
+        try {
+            loop.start(args[0], args[1], babies, keep, radius, growSeconds);
+        } catch (const std::exception& error) {
+            throw CommandError(error.what());
+        }
+        chat::info(std::format("Pen loop started for {}: breed {} babies, keep {} adults, deposit at '{}'", args[0], babies, keep, args[1]));
+    }});
     manager.add({{"useitem"}, "useitem", "Dev: right-click use the held item once (spawn eggs, bottles...)", [&bot](const Args& args) {
         if (!args.empty()) throw CommandError("Usage: #useitem");
         if (!bot.player().valid()) throw CommandError("Enter a world first");

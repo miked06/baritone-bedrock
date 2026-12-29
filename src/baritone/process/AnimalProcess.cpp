@@ -21,6 +21,7 @@ void AnimalProcess::start(std::string species, bool harvest, int count, int keep
     nameFilter_ = std::move(nameFilter);
     speciesTypeId_ = typeIdFor(species_);
     breedBabies_ = false; fedOnce_ = false; baselineDone_ = false; knownIds_.clear();
+    lastStopError_ = false; lastCompleted_ = 0;
     completed_ = 0; actionTicks_ = 0; center_ = baritone_.playerFeet(); active_ = true;
 }
 void AnimalProcess::startBreeding(std::string species, int babies, int radius, std::string nameFilter) {
@@ -44,6 +45,7 @@ std::string AnimalProcess::displayName() const {
 std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
     if (!active_) return std::nullopt;
     auto stop = [&](const std::string& reason, bool error) -> std::optional<PathingCommand> {
+        lastStopError_ = error; lastCompleted_ = completed_;
         baritone_.logDirect(reason, error); onLostControl(); return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
     };
     auto entities = baritone_.player().entities();

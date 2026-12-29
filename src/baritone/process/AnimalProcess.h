@@ -15,6 +15,11 @@ public:
     // species appearing nearby, not feeds.
     void startBreeding(std::string species, int babies, int radius, std::string nameFilter = {});
     const std::string& species() const { return species_; }
+    // Outcome of the last run (for Bot-driven orchestrators like the pen loop):
+    // completedCount is the finished units at stop time, lastStopWasError
+    // distinguishes a confirmed completion from a failure stop.
+    int completedCount() const { return lastCompleted_; }
+    bool lastStopWasError() const { return lastStopError_; }
     // Numeric actor type for a species on this game build (the name string is
     // empty for most actors on 26.71, the numeric type is reliable). Measured
     // in game by summoning each species and reading #entities.
@@ -25,6 +30,8 @@ public:
     std::string displayName() const override;
 private:
     bool active_ = false, harvest_ = false, attempted_ = false;
+    bool lastStopError_ = false;
+    int lastCompleted_ = 0;
     bool breedBabies_ = false, fedOnce_ = false, baselineDone_ = false;
     std::string species_;
     std::string nameFilter_;
