@@ -334,6 +334,16 @@ BlockProps classifyByName(const std::string& fullName, const sdk::nbt::CompoundT
     } else if (n == "cocoa") {
         p.growth = static_cast<uint8_t>(intState(states, "age", 0));
         p.matureGrowth = 2;
+    } else if (n == "sweet_berry_bush") {
+        p.growth = static_cast<uint8_t>(intState(states, "growth", 0));
+        p.matureGrowth = 3;
+    } else if (n == "bee_nest" || n == "beehive") {
+        // Honey readiness rides the growth fields (mature at honey_level 5).
+        p.growth = static_cast<uint8_t>(intState(states, "honey_level", 0));
+        p.matureGrowth = 5;
+    } else if (n == "composter") {
+        p.growth = static_cast<uint8_t>(intState(states, "fill_level", 0));
+        p.matureGrowth = 7;
     }
 
     if (isNoCollision(n)) {

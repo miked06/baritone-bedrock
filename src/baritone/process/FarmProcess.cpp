@@ -15,6 +15,7 @@ namespace {
 std::vector<std::string> scannedBlocks() {
     std::vector<std::string> blocks{
         "wheat", "carrots", "potatoes", "beetroot", "pumpkin", "melon_block", "nether_wart", "cocoa", "reeds", "bamboo", "cactus",
+        "sweet_berry_bush", "bee_nest", "beehive",
     };
     const Settings& s = Settings::get();
     if (s.replantCrops) {
@@ -30,6 +31,7 @@ bool isCropDrop(const std::string& item) {
         "minecraft:wheat", "minecraft:wheat_seeds", "minecraft:carrot", "minecraft:potato", "minecraft:poisonous_potato",
         "minecraft:beetroot", "minecraft:beetroot_seeds", "minecraft:melon_slice", "minecraft:pumpkin",
         "minecraft:sugar_cane", "minecraft:cactus", "minecraft:nether_wart", "minecraft:cocoa_beans", "minecraft:bamboo",
+        "minecraft:sweet_berries", "minecraft:honeycomb",
     };
     return drops.contains(item);
 }
@@ -37,8 +39,12 @@ bool isCropDrop(const std::string& item) {
 // crops that bone meal grows (Baritone: IGrowable blocks that accept it)
 bool isBonemealable(const BlockProps& p) {
     if (p.matureGrowth == 0 || p.growth >= p.matureGrowth) return false;
-    return p.name != "minecraft:nether_wart";
+    return p.name != "minecraft:nether_wart" && p.name != "minecraft:sweet_berry_bush" &&
+           p.name != "minecraft:bee_nest" && p.name != "minecraft:beehive";
 }
+bool isSweetBerries(const HotbarStack& s) { return s.name == "minecraft:sweet_berries"; }
+bool isShears(const HotbarStack& s) { return s.name == "minecraft:shears"; }
+bool isGlassBottle(const HotbarStack& s) { return s.name == "minecraft:glass_bottle"; }
 
 bool isBoneMeal(const HotbarStack& s) { return s.name == "minecraft:bone_meal"; }
 bool isCocoa(const HotbarStack& s) { return s.name == "minecraft:cocoa_beans"; }
@@ -60,6 +66,8 @@ void FarmProcess::farm(int range, BlockPos center) {
     center_ = center;
     tickCount_ = 0;
     locations_.reset();
+    honeySkipLogged_ = false;
+    honeyLastAttempt_.clear();
     harvestBlock_.clear();harvestDrop_.clear();harvestTarget_=0;succeeded_=false;failure_.clear();
 }
 std::string FarmProcess::cropDrop(const std::string& crop) {
@@ -111,7 +119,7 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     const Selection* selection = (!harvestBlock_.empty() || st.farmUsingSelection) && !baritone_.selections().all().empty()
         ? &baritone_.selections().all().back() : nullptr;
 
-    std::vector<BlockPos> toBreak, openFarmland, bonemealable, openSoulSand, openLog;
+    std::vector<BlockPos> toBreak, openFarmland, bonemealable, openSoulSand, openLog, openBerry, toHoney;
     for (const BlockPos& pos : *locations_) {
         if (!ctx.permitsModify(pos) || !ctx.permitsModify(pos.above())) continue;
         if (selection && !selection->contains(pos)) continue;
@@ -136,12 +144,24 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
                 }
             continue;
         }
+        if ((p.name == "minecraft:bee_nest" || p.name == "minecraft:beehive") && p.growth >= p.matureGrowth && p.matureGrowth > 0) {
+            toHoney.push_back(pos);
+            continue;
+        }
+        if ((p.name == "minecraft:grass_block" || p.name == "minecraft:dirt") && airAbove && st.allowPlace && harvestBlock_.empty())
+            openBerry.push_back(pos);
         if (readyForHarvest(ctx, pos, p)) {
             if (ctx.allowBreak || ctx.allowBreakAnyway.contains(p.name)) toBreak.push_back(pos);
             continue;
         }
         if (harvestBlock_.empty() && st.allowPlace && isBonemealable(p)) bonemealable.push_back(pos);
     }
+
+    // toHoney deliberately excluded: a full hive whose harvest keeps
+    // missing must not keep the farm alive forever (attempts refresh below).
+    if (!toBreak.empty() || !openFarmland.empty() || !openSoulSand.empty() || !openLog.empty() || !openBerry.empty() ||
+        !bonemealable.empty())
+        lastActionTick_ = tickCount_;
 
     ExecContext ec{baritone_.player(), ctx, baritone_.inventory(), baritone_.playerFeet()};
     BlockPos feet = baritone_.playerFeet();
@@ -177,6 +197,21 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
         controls.setTarget({rot, true});
         if (ec.isLookingAt(pos)) controls.setInput(Input::ClickRight, true);
         return PathingCommand{nullptr, PathingCommandType::RequestPause};
+    }
+    // sweet berries on open grass/dirt (aimed at the top face)
+    {
+        std::function<bool(const HotbarStack&)> berries = isSweetBerries;
+        for (const BlockPos& pos : openBerry) {
+            if (!inReach(pos)) continue;
+            Vec3d top{pos.x + 0.5, pos.y + 1.0, pos.z + 0.5};
+            Rotation rot = rotation_utils::calcRotationFromVec3d(ec.playerHead(), top, ec.playerRotations());
+            auto hit = rayTrace(ctx.bsi, ec.playerHead(), rot, reach);
+            if (!hit || hit->pos != pos || hit->face != Direction::Up) continue;
+            if (!isSafeToCancel || !baritone_.inventory().selectItem(berries, true)) continue;
+            controls.setTarget({rot, true});
+            if (ec.isLookingAt(pos)) controls.setInput(Input::ClickRight, true);
+            return PathingCommand{nullptr, PathingCommandType::RequestPause};
+        }
     }
     // cocoa beans on the free sides of jungle logs
     std::function<bool(const HotbarStack&)> cocoa = isCocoa;
@@ -215,6 +250,41 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
         return PathingCommand{nullptr, PathingCommandType::RequestPause};
     }
 
+    // honey from full beehives/nests (shears or glass bottle; a campfire
+    // below keeps the bees calm — harvesting without smoke gets stung)
+    for (const BlockPos& pos : toHoney) {
+        if (!inReach(pos)) continue;
+        const auto attemptKey = std::pair{pos.x, pos.z};
+        const auto lastAttempt = honeyLastAttempt_.find(attemptKey);
+        if (lastAttempt != honeyLastAttempt_.end() && tickCount_ - lastAttempt->second < 20 * 30) continue;
+        bool smoked = false;
+        for (int dy = -2; dy <= -1 && !smoked; ++dy)
+            for (int dx = -1; dx <= 1 && !smoked; ++dx)
+                for (int dz = -1; dz <= 1 && !smoked; ++dz) {
+                    const std::string& belowName = ctx.props(pos.x + dx, pos.y + dy, pos.z + dz).name;
+                    smoked = belowName == "minecraft:campfire" || belowName == "minecraft:soul_campfire";
+                }
+        if (!smoked) {
+            if (!honeySkipLogged_) {
+                honeySkipLogged_ = true;
+                baritone_.logDirect("Farm: full hive/nest without a campfire below — skipping honey (bees would sting)");
+            }
+            continue;
+        }
+        Rotation rot = rotation_utils::calcRotationFromVec3d(ec.playerHead(), Vec3d::center(pos), ec.playerRotations());
+        auto hit = rayTrace(ctx.bsi, ec.playerHead(), rot, reach);
+        if (!hit || hit->pos != pos) continue;
+        if (!isSafeToCancel) continue;
+        if (!baritone_.inventory().selectItem(isShears, true) && !baritone_.inventory().selectItem(isGlassBottle, true)) continue;
+        controls.setTarget({rot, true});
+        if (ec.isLookingAt(pos)) {
+            controls.setInput(Input::ClickRight, true);
+            honeyLastAttempt_[attemptKey] = tickCount_;
+            lastActionTick_ = tickCount_;
+        }
+        return PathingCommand{nullptr, PathingCommandType::RequestPause};
+    }
+
     auto failed = [&] {
         failure_="Farming failed";
         baritone_.logDirect("Farming failed", true);
@@ -242,6 +312,12 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     if (baritone_.inventory().selectItem(boneMeal, false)) {
         for (const BlockPos& pos : bonemealable) goals.push_back(std::make_shared<GoalBlock>(pos));
     }
+    {
+        std::function<bool(const HotbarStack&)> berries = isSweetBerries;
+        if (baritone_.inventory().selectItem(berries, false)) {
+            for (const BlockPos& pos : openBerry) goals.push_back(std::make_shared<GoalBlock>(pos.above()));
+        }
+    }
     for (const EntityInfo& e : baritone_.player().entities()) {
         if (!e.isItem || !isCropDrop(e.itemName)) continue;
         if(!harvestDrop_.empty() && e.itemName!=harvestDrop_)continue;
@@ -254,6 +330,11 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     }
     if (goals.empty()) {
         if (!harvestBlock_.empty()) return PathingCommand{nullptr, PathingCommandType::RequestPause};
+        // Grace period after the last action: drops and freshly placed/
+        // harvested blocks reach the world snapshot a few ticks later, and
+        // completing instantly would skip the pickup/replant of the last
+        // harvest (and miss blocks the scan snapshot has not caught up with).
+        if (tickCount_ - lastActionTick_ <= 60) return PathingCommand{nullptr, PathingCommandType::RequestPause};
         // farmWaitForGrowth (Java): stay active while scanned crops are still
         // growing instead of finishing; the periodic rescan above picks them
         // up when they ripen.

@@ -1,5 +1,7 @@
 #pragma once
+#include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "baritone/cache/AsyncScan.h"
@@ -43,7 +45,10 @@ private:
     int range_ = 0;
     BlockPos center_;
     int tickCount_ = 0;
+    int lastActionTick_ = -1000;
     bool waitLogged_ = false;
+    bool honeySkipLogged_ = false;
+    std::map<std::pair<int, int>, int> honeyLastAttempt_;
     std::optional<std::vector<BlockPos>> locations_;
     AsyncScan scan_;
 };
