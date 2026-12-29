@@ -51,7 +51,7 @@ inline constexpr std::array<PanelCommand, 143> panelCommands{{
     {"farmloop", "farmloop <chest> [radius] [waitSeconds]|stop|status", "Loop farm cycles: harvest+replant, deposit crop drops at a registered chest, repeat (waiting for growth between empty cycles)"},
     {"find", "find <block> [block...]", "Show known block locations (loaded chunks and cache)"},
     {"findbiome", "findbiome <snowy|desert|jungle|savanna|badlands|mushroom|deep_dark|taiga|mangrove|cherry|pale_garden|stop>", "Announce when terrain matching the biome heuristic is detected nearby (travel or #explore to search)"},
-    {"fish", "fish; stop; status", "Fish from nearby water: cast, reel in on a bite, pick up the catch and repeat"},
+    {"fish", "fish [deposit <chest>] [cook <furnace> [threshold]] [trashjunk]|stop|status", "Fish from nearby water: cast, reel in on a bite and repeat; with deposit/cook the session tracks catches, cooks raw fish at a registered furnace and deposits at a registered chest (trashjunk also deposits junk)"},
     {"follow", "follow <players | player <name> | entities | entity <type>> [baby|adult] [name:<text>] [dist:<n>]", "Follow players or entities, optionally filtered by age, custom name and max distance"},
     {"forcecancel", "forcecancel", "Cancel everything, including the current movement"},
     {"gather", "gather [full|remaining] [chest...]; list; status; stop; exclude <item>; include <item>; craft <table> [furnace]", "Mine (and optionally craft) every material of the loaded schematic, depositing at registered chests"},

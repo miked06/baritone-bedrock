@@ -37,18 +37,52 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             start = end + 1;
         }
     }});
-    manager.add({{"fish"}, "fish; stop; status", "Fish from nearby water: cast, reel in on a bite, pick up the catch and repeat", [&bot](const Args& args) {
+    manager.add({{"fish"}, "fish [deposit <chest>] [cook <furnace> [threshold]] [trashjunk]|stop|status", "Fish from nearby water: cast, reel in on a bite and repeat; with deposit/cook the session tracks catches, cooks raw fish at a registered furnace and deposits at a registered chest (trashjunk also deposits junk)", [&bot](const Args& args) {
+        auto& session = bot.fishSessionProcess();
         auto& fishing = bot.baritone().fishing();
         if (args.size() == 1 && args[0] == "status") {
-            chat::info(fishing.isActive() ? fishing.displayName() : "Fishing idle");
-            if (!fishing.failure().empty()) chat::error(fishing.failure());
+            if (session.active())
+                chat::info(std::format("Fishing session running: {} fish, {} junk, {} treasure caught", session.fishCaught(), session.junkCaught(), session.treasureCaught()));
+            else
+                chat::info(fishing.isActive() ? fishing.displayName() : "Fishing idle");
+            if (!session.failure().empty()) chat::error(session.failure());
+            else if (!fishing.failure().empty()) chat::error(fishing.failure());
             return;
         }
-        if (args.size() == 1 && args[0] == "stop") { fishing.onLostControl(); chat::info("Fishing stopped"); return; }
-        if (!args.empty()) throw CommandError("Usage: #fish; stop; status");
+        if (args.size() == 1 && args[0] == "stop") {
+            session.stop();
+            fishing.onLostControl();
+            chat::info(std::format("Fishing stopped ({} fish, {} junk, {} treasure caught)", session.fishCaught(), session.junkCaught(), session.treasureCaught()));
+            return;
+        }
+        std::string deposit, cook;
+        int threshold = 16;
+        bool trash = false;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            if (args[i] == "deposit" && i + 1 < args.size())
+                deposit = args[++i];
+            else if (args[i] == "cook" && i + 1 < args.size()) {
+                cook = args[++i];
+                if (i + 1 < args.size()) {
+                    const std::string& next = args[i + 1];
+                    if (!next.empty() && std::all_of(next.begin(), next.end(), [](unsigned char c) { return std::isdigit(c); })) {
+                        threshold = parseInt(next, "cook threshold");
+                        ++i;
+                    }
+                }
+            } else if (args[i] == "trashjunk")
+                trash = true;
+            else
+                throw CommandError("Usage: #fish [deposit <chest>] [cook <furnace> [threshold]] [trashjunk]; stop; status");
+        }
+        if (threshold < 1 || threshold > 2304) throw CommandError("Cook threshold must be 1..2304");
         if (!bot.player().valid()) throw CommandError("Enter a world first");
+        const auto& locations = bot.baritone().storage().locations();
+        if (!deposit.empty() && !locations.contains(deposit)) throw CommandError("Register the deposit chest with #storage add first");
+        if (!cook.empty() && !locations.contains(cook)) throw CommandError("Register the furnace with #storage add first (a furnace block works as a storage location)");
         bot.cancelAll();
-        try { fishing.start(); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        bot.prepareTasks();
+        session.start(deposit, cook, threshold, trash);
         chat::info("Fishing started: stand near water with a rod in your hotbar");
     }});
     manager.add({{"useitem"}, "useitem", "Dev: right-click use the held item once (spawn eggs, bottles...)", [&bot](const Args& args) {

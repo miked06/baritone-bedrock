@@ -16,6 +16,7 @@
 #include "baritone/selection/ClickSelection.h"
 #include "baritone/process/GatherProcess.h"
 #include "baritone/process/FarmLoopProcess.h"
+#include "baritone/process/FishSessionProcess.h"
 #include "baritone/schematic/SchematicWorkspace.h"
 #include "baritone/schematic/SchematicCatalog.h"
 #include "baritone/schematic/QuarryPlan.h"
@@ -136,6 +137,8 @@ public:
     bool gatherActive() const { return gather_ && gather_->active(); }
     baritone::FarmLoopProcess& farmLoopProcess() { return *farmLoop_; }
     bool farmLoopActive() const { return farmLoop_ && farmLoop_->active(); }
+    baritone::FishSessionProcess& fishSessionProcess() { return *fishSession_; }
+    bool fishSessionActive() const { return fishSession_ && fishSession_->active(); }
     // What #autodiag prints about the manual automation features.
     std::string autoDiagText();
     std::string gatherListStatus();
@@ -244,6 +247,7 @@ private:
     void tickGather();
     std::unique_ptr<baritone::GatherProcess> gather_;
     std::unique_ptr<baritone::FarmLoopProcess> farmLoop_;
+    std::unique_ptr<baritone::FishSessionProcess> fishSession_;
     bool gatherAfterSurvey_ = false;
     std::vector<std::string> gatherPendingChests_;
     uint64_t totemCooldownUntil_ = 0;

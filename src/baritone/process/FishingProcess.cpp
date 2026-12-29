@@ -6,6 +6,7 @@
 
 #include "baritone/Baritone.h"
 #include "baritone/Settings.h"
+#include "core/Log.h"
 #include "baritone/pathing/movement/MovementHelper.h"
 #include "baritone/utils/RayTrace.h"
 
@@ -149,6 +150,8 @@ std::optional<PathingCommand> FishingProcess::onTick(bool failed, bool safe) {
             bobberId_ = 0;
             bobberFoundTicks_ = bobberGoneTicks_ = bobberBelowTicks_ = 0;
             player.useHeldItem();
+            logger::debug("fish: cast fired at water {} {} {} (rot {:.1f},{:.1f})", waterPos_.x, waterPos_.y, waterPos_.z,
+                          player.rotation().yaw, player.rotation().pitch);
             hookSeen_ = false;
             next(Phase::Wait);
         }
@@ -192,6 +195,8 @@ std::optional<PathingCommand> FishingProcess::onTick(bool failed, bool safe) {
             }
             if (bobber) {
                 bobberId_ = bobber->id;
+                logger::debug("fish: bobber acquired id={} type={} pos {:.2f} {:.2f} {:.2f}", bobber->id, bobber->type,
+                              bobber->position.x, bobber->position.y, bobber->position.z);
                 bobberRestY_ = static_cast<float>(bobber->position.y);
                 bobberPrevY_ = bobberRestY_;
                 bobberRestSum_ = 0;
@@ -219,6 +224,7 @@ std::optional<PathingCommand> FishingProcess::onTick(bool failed, bool safe) {
                 const float belowRest = bobberRestY_ - y;
                 bobberBelowTicks_ = belowRest > 0.20f ? bobberBelowTicks_ + 1 : 0;
                 if (bobberBelowTicks_ >= 2 || plunge > 0.14f) {
+                    logger::debug("fish: bite detected (plunge {:.3f} belowRest {:.3f}), reeling", plunge, belowRest);
                     reelTargetId_ = bobberId_;
                     next(Phase::Reel);
                     return pause;
@@ -234,6 +240,7 @@ std::optional<PathingCommand> FishingProcess::onTick(bool failed, bool safe) {
         if (!hookSeen_ && phaseTicks_ > 80) {
             // The bobber never appeared: the cast did not take. Aim again and
             // retry a few times before giving up.
+            logger::debug("fish: bobber never appeared within 80 ticks (attempt {})", failedCasts_ + 1);
             if (++failedCasts_ > 5)
                 return fail("The bobber never lands in water; stand at open water facing it and retry");
             next(Phase::Cast);
