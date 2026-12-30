@@ -17,16 +17,28 @@ void AnimalProcess::start(std::string species, bool harvest, int count, int keep
     if (species.find(':') == std::string::npos) species = "minecraft:" + species;
     if (!diets.contains(species)) throw std::invalid_argument("Supported animals: cow, mooshroom, sheep, chicken, pig, rabbit");
     if (count < 1 || count > 64 || keep < 2 || keep > 256 || radius < 1 || radius > 64) throw std::invalid_argument("Count 1..64, minimum kept adults 2..256, radius 1..64");
-    onLostControl(); species_ = std::move(species); harvest_ = harvest; requested_ = count; keep_ = keep; radius_ = radius;
+    onLostControl(); species_ = std::move(species); mode_ = harvest ? Mode::Harvest : Mode::Feed; requested_ = count; keep_ = keep; radius_ = radius;
     nameFilter_ = std::move(nameFilter);
     speciesTypeId_ = typeIdFor(species_);
-    breedBabies_ = false; fedOnce_ = false; baselineDone_ = false; knownIds_.clear();
+    fedOnce_ = false; baselineDone_ = false; knownIds_.clear();
     lastStopError_ = false; lastCompleted_ = 0;
     completed_ = 0; actionTicks_ = 0; center_ = baritone_.playerFeet(); active_ = true;
 }
 void AnimalProcess::startBreeding(std::string species, int babies, int radius, std::string nameFilter) {
     start(std::move(species), false, babies, 2, radius, std::move(nameFilter));
-    breedBabies_ = true;
+    mode_ = Mode::BreedBabies;
+}
+void AnimalProcess::startShearing(std::string species, int count, int radius, std::string nameFilter) {
+    std::string normalized = species.find(':') == std::string::npos ? "minecraft:" + species : species;
+    if (normalized != "minecraft:sheep") throw std::invalid_argument("Shearing is for sheep");
+    start(std::move(normalized), false, count, 2, radius, std::move(nameFilter));
+    mode_ = Mode::Shear;
+}
+void AnimalProcess::startMilking(std::string species, int count, int radius, std::string nameFilter) {
+    std::string normalized = species.find(':') == std::string::npos ? "minecraft:" + species : species;
+    if (normalized != "minecraft:cow" && normalized != "minecraft:mooshroom") throw std::invalid_argument("Milking is for cows and mooshrooms");
+    start(std::move(normalized), false, count, 2, radius, std::move(nameFilter));
+    mode_ = Mode::Milk;
 }
 std::optional<uint32_t> AnimalProcess::typeIdFor(const std::string& normalizedSpecies) {
     // Actor type ids measured in game on 1.26.7101.0 via #entities after
@@ -39,11 +51,14 @@ std::optional<uint32_t> AnimalProcess::typeIdFor(const std::string& normalizedSp
     return found == ids.end() ? std::nullopt : std::optional<uint32_t>(found->second);
 }
 std::string AnimalProcess::displayName() const {
-    return std::format("{} {}{}: {}/{}", harvest_ ? "Harvesting" : "Breeding", species_,
+    const char* verb = mode_ == Mode::Harvest ? "Harvesting" : mode_ == Mode::Shear ? "Shearing" : mode_ == Mode::Milk ? "Milking" : "Breeding";
+    return std::format("{} {}{}: {}/{}", verb, species_,
                        nameFilter_.empty() ? std::string{} : std::format(" named \"{}\"", nameFilter_), completed_, requested_);
 }
 std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
     if (!active_) return std::nullopt;
+    const bool harvest_ = mode_ == Mode::Harvest;
+    const bool breedBabies_ = mode_ == Mode::BreedBabies;
     auto stop = [&](const std::string& reason, bool error) -> std::optional<PathingCommand> {
         lastStopError_ = error; lastCompleted_ = completed_;
         baritone_.logDirect(reason, error); onLostControl(); return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
@@ -83,7 +98,7 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
             ++completed_; target_ = 0; attempted_ = false; actionTicks_ = 0;
             return PathingCommand{nullptr, PathingCommandType::RequestPause};
         }
-        if (!harvest_ && !breedBabies_ && attempted_ && target->inLove.value_or(false)) {
+        if (mode_ == Mode::Feed && attempted_ && target->inLove.value_or(false)) {
             cooldowns_[target_] = std::chrono::steady_clock::now() + std::chrono::minutes(5);
             ++completed_; target_ = 0; attempted_ = false; actionTicks_ = 0;
             return PathingCommand{nullptr, PathingCommandType::RequestPause};
@@ -98,7 +113,7 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
             // In #breed mode the love flag is not trusted for skipping: on
             // 26.71 it reads true for the whole herd after one animal is fed.
             // Fed animals are excluded via cooldowns_ instead.
-            if (!harvest_ && !breedBabies_ && it->inLove && *it->inLove) continue;
+            if (mode_ == Mode::Feed && it->inLove && *it->inLove) continue;
             auto distance = (it->position - baritone_.player().position()).lengthSq();
             if (distance < nearest) { nearest = distance; target = it; }
         }
@@ -122,18 +137,27 @@ std::optional<PathingCommand> AnimalProcess::onTick(bool failed, bool safe) {
     auto& player = baritone_.player();
     if (!harvest_) {
         const auto& food = diets.at(species_);
-        if (!baritone_.inventory().selectItem([&](const HotbarStack& item) { return std::ranges::find(food, item.name) != food.end(); }, true))
-            return stop("Missing animal feed", true);
+        const bool haveItem =
+            mode_ == Mode::Shear ? baritone_.inventory().selectItem([](const HotbarStack& s) { return s.name == "minecraft:shears"; }, true)
+            : mode_ == Mode::Milk ? baritone_.inventory().selectItem([](const HotbarStack& s) { return s.name == "minecraft:bucket"; }, true)
+                                  : baritone_.inventory().selectItem([&](const HotbarStack& item) { return std::ranges::find(food, item.name) != food.end(); }, true);
+        if (!haveItem) {
+            // Ran out of buckets mid-run after successful milks: that is a
+            // completion (more buckets = more milk), not a failure.
+            if (mode_ == Mode::Milk && completed_ > 0) return stop("Animal task complete", false);
+            return stop(mode_ == Mode::Shear ? "Missing shears" : mode_ == Mode::Milk ? "Missing bucket" : "Missing animal feed", true);
+        }
         if (player.slotChangePending() || player.inventoryMovePending()) return PathingCommand{nullptr, PathingCommandType::RequestPause};
         if (!attempted_) {
             attempted_ = player.interactEntity(target_);
             if (attempted_) fedOnce_ = true;
         }
-        if (breedBabies_ && attempted_ && actionTicks_ > 10) {
-            // Feed dispatched: cool this animal down and move to the next.
+        if ((breedBabies_ || mode_ == Mode::Shear || mode_ == Mode::Milk) && attempted_ && actionTicks_ > 10) {
+            // Action dispatched: cool this animal down and move to the next.
             // (#breed completion is the newborn appearing, not the love flag,
             // which reads true for the whole herd on this build.)
             cooldowns_[target_] = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+            if (!breedBabies_) ++completed_;
             target_ = 0; attempted_ = false; actionTicks_ = 0;
             return PathingCommand{nullptr, PathingCommandType::RequestPause};
         }

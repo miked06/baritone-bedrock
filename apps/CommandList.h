@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 144> panelCommands{{
+inline constexpr std::array<PanelCommand, 147> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -30,6 +30,7 @@ inline constexpr std::array<PanelCommand, 144> panelCommands{{
     {"collect", "collect [radius] [items...]|stop|status", "Pickup loop: collect dropped items within radius of your position (all drops or the listed items), return to the centre when the zone is empty and keep scanning until stopped"},
     {"come", "come", "Come to the camera position (the player)"},
     {"complete", "complete [command or setting prefix...]", "Suggest commands, settings and arguments"},
+    {"composter", "composter <location>|stop|status", "Turn inventory crops/seeds into bone meal at a registered composter (fill, harvest, top up, repeat until no compostables remain)"},
     {"construction", "construction <plan|start> [temporary|permanent] [supportBlock] [depth] | checkpoint | recover", "Plan foundations, inspect or recover a checkpointed build"},
     {"cost", "cost", "Dev: show movement costs from the player's position"},
     {"craft", "craft <plan item count | auto station item count [supply location] | status | list [item] | once item | state | station item count>", "Use live recipe entries and normal server-confirmed crafting actions; auto with supply fetches missing ingredients from a registered storage location first"},
@@ -80,6 +81,7 @@ inline constexpr std::array<PanelCommand, 144> panelCommands{{
     {"maintenance", "maintenance <on [remainingPercent]|off|check>", "Replace worn tools through confirmed swaps; pause if a suitable spare is unavailable"},
     {"mapgoto", "mapgoto world_key dimension x z", "Navigate from a map selection after checking the world and dimension"},
     {"merge", "merge sourceSlot destinationSlot count", "Move a quantity between compatible inventory piles through a normal server request"},
+    {"milk", "milk [species] [count] [radius] [name:<text>]|status", "Milk cows/mooshrooms with a held bucket (count animals to milk, default 1)"},
     {"mine", "mine [quantity] <block> [block...]", "Mine the specified blocks (e.g. #mine diamond_ore)"},
     {"mining", "mining <plan|start> <vein|tunnel|branch> [objectiveBlock]", "Survey and excavate a bounded selected mining layout"},
     {"modified", "modified", "List modified settings"},
@@ -121,6 +123,7 @@ inline constexpr std::array<PanelCommand, 144> panelCommands{{
     {"seltest", "seltest <name> <index>", "Dev: trial a screen-controller selection (slots 57+53)"},
     {"set", "set [list|modified [filter] [page]] | set <name> [value] | set toggle <name> | set reset <name|all> | set save|load [file]", "Show or change a setting (same names as Baritone)"},
     {"sethome", "sethome", "Save your current position as home"},
+    {"shear", "shear [count] [radius] [name:<text>]|status", "Shear sheep with held shears (count sheep to shear, default 1)"},
     {"shieldassist", "shieldassist on|off|status", "Raise the offhand shield against nearby melee threats and incoming projectiles (the shield must be in the offhand; moving it back overrides until the threat clears); same as #set shieldAssist"},
     {"shulker", "shulker <inspect slot|withdraw slot item count x y z|status>", "Inspect or withdraw supplies from a portable shulker box in the hotbar"},
     {"slot", "slot <0-8>", "Dev: select a hotbar slot"},

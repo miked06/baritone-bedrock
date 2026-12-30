@@ -40,6 +40,7 @@
 #include "baritone/process/BrewProcess.h"
 #include "baritone/process/CartographyProcess.h"
 #include "baritone/process/MendingProcess.h"
+#include "baritone/process/ComposterProcess.h"
 #include "baritone/process/CureProcess.h"
 #include "baritone/process/DeathRecoveryProcess.h"
 #include "baritone/process/FishingProcess.h"
@@ -108,6 +109,7 @@ public:
     MendingProcess& mending() { return mending_; }
     FishingProcess& fishing() { return fishing_; }
     CureProcess& cure() { return cure_; }
+    ComposterProcess& composter() { return composter_; }
     DeathRecoveryProcess& deathRecovery() { return deathRecovery_; }
     EnchantProcess& enchant() { return enchant_; }
     TradeProcess& trade() { return trade_; }
@@ -170,6 +172,7 @@ private:
     MendingProcess mending_;
     FishingProcess fishing_;
     CureProcess cure_;
+    ComposterProcess composter_;
     DeathRecoveryProcess deathRecovery_;
     EnchantProcess enchant_;
     TradeProcess trade_;

@@ -14,6 +14,10 @@ public:
     // #breed: like start(false, ...) but completion counts newborns of the
     // species appearing nearby, not feeds.
     void startBreeding(std::string species, int babies, int radius, std::string nameFilter = {});
+    // #shear (sheep only): shear `count` sheep with held shears.
+    void startShearing(std::string species, int count, int radius, std::string nameFilter = {});
+    // #milk (cow/mooshroom): milk `count` animals with a held bucket.
+    void startMilking(std::string species, int count, int radius, std::string nameFilter = {});
     const std::string& species() const { return species_; }
     // Outcome of the last run (for Bot-driven orchestrators like the pen loop):
     // completedCount is the finished units at stop time, lastStopWasError
@@ -29,10 +33,12 @@ public:
     std::optional<PathingCommand> onTick(bool failed, bool safe) override;
     std::string displayName() const override;
 private:
-    bool active_ = false, harvest_ = false, attempted_ = false;
+    enum class Mode { Feed, BreedBabies, Harvest, Shear, Milk };
+    Mode mode_ = Mode::Feed;
+    bool active_ = false, attempted_ = false;
     bool lastStopError_ = false;
     int lastCompleted_ = 0;
-    bool breedBabies_ = false, fedOnce_ = false, baselineDone_ = false;
+    bool fedOnce_ = false, baselineDone_ = false;
     std::string species_;
     std::string nameFilter_;
     std::optional<uint32_t> speciesTypeId_;

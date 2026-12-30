@@ -1467,6 +1467,76 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         chat::info(std::format("Breeding {} until {} baby(ies) are born{}", args[0], babies,
                                nameFilter.empty() ? std::string{} : std::format(" (named \"{}\")", nameFilter)));
     }});
+    manager.add({{"shear"}, "shear [count] [radius] [name:<text>]|status", "Shear sheep with held shears (count sheep to shear, default 1)", [&bot](const Args& args) {
+        auto& animals = bot.baritone().animals();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(animals.isActive() ? animals.displayName() : "Shearing idle");
+            return;
+        }
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        int count = 1, radius = 16;
+        bool countSet = false, radiusSet = false;
+        std::string nameFilter;
+        const auto numeric = [](const std::string& s) {
+            return !s.empty() && std::ranges::all_of(s, [](unsigned char c) { return std::isdigit(c); });
+        };
+        for (const auto& arg : args) {
+            if (arg.starts_with("name:") && arg.size() > 5) nameFilter = arg.substr(5);
+            else if (numeric(arg) && !countSet) { count = parseInt(arg, "count"); countSet = true; }
+            else if (numeric(arg) && !radiusSet) { radius = parseInt(arg, "radius"); radiusSet = true; }
+            else throw CommandError("Usage: #shear [count] [radius] [name:<text>]; status");
+        }
+        bot.cancelAll();
+        try { animals.startShearing("sheep", count, radius, nameFilter); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Shearing {} sheep{}", count, nameFilter.empty() ? std::string{} : std::format(" (named \"{}\")", nameFilter)));
+    }});
+    manager.add({{"milk"}, "milk [species] [count] [radius] [name:<text>]|status", "Milk cows/mooshrooms with a held bucket (count animals to milk, default 1)", [&bot](const Args& args) {
+        auto& animals = bot.baritone().animals();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(animals.isActive() ? animals.displayName() : "Milking idle");
+            return;
+        }
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        std::string species = "cow";
+        int count = 1, radius = 16;
+        bool countSet = false, radiusSet = false, speciesSet = false;
+        std::string nameFilter;
+        const auto numeric = [](const std::string& s) {
+            return !s.empty() && std::ranges::all_of(s, [](unsigned char c) { return std::isdigit(c); });
+        };
+        for (const auto& arg : args) {
+            if (arg.starts_with("name:") && arg.size() > 5) nameFilter = arg.substr(5);
+            else if (!speciesSet && (arg == "cow" || arg == "mooshroom")) { species = arg; speciesSet = true; }
+            else if (numeric(arg) && !countSet) { count = parseInt(arg, "count"); countSet = true; }
+            else if (numeric(arg) && !radiusSet) { radius = parseInt(arg, "radius"); radiusSet = true; }
+            else throw CommandError("Usage: #milk [cow|mooshroom] [count] [radius] [name:<text>]; status");
+        }
+        bot.cancelAll();
+        try { animals.startMilking(species, count, radius, nameFilter); } catch (const std::exception& error) { throw CommandError(error.what()); }
+        chat::info(std::format("Milking {} {}s{}", count, species, nameFilter.empty() ? std::string{} : std::format(" (named \"{}\")", nameFilter)));
+    }});
+    manager.add({{"composter"}, "composter <location>|stop|status", "Turn inventory crops/seeds into bone meal at a registered composter (fill, harvest, top up, repeat until no compostables remain)", [&bot](const Args& args) {
+        auto& process = bot.baritone().composter();
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(process.isActive() ? std::format("Composting at the registered composter: {} bone meal made", process.produced()) : "Composting idle");
+            if (!process.failure().empty()) chat::error(process.failure());
+            return;
+        }
+        if (args.size() == 1 && args[0] == "stop") {
+            process.onLostControl();
+            chat::info(std::format("Composting stopped ({} bone meal made)", process.produced()));
+            return;
+        }
+        if (args.size() != 1) throw CommandError("Usage: #composter <location>; stop; status");
+        if (!bot.player().valid()) throw CommandError("Enter a world first");
+        const auto& locations = bot.baritone().storage().locations();
+        const auto found = locations.find(args[0]);
+        if (found == locations.end()) throw CommandError("Register the composter with #storage add first");
+        bot.cancelAll();
+        bot.prepareTasks();
+        process.start(found->second);
+        chat::info(std::format("Composting started at '{}' ({} {}): bring seeds/crops (hotbar, or enable allowInventory)", args[0], found->second.x, found->second.z));
+    }});
     manager.add({{"survival"}, "survival <on|off|home x y z|threshold food health>", "Eat safe food, retreat from nearby hostiles and return home for supplies", [&bot](const Args& args) {
         auto& assistant = bot.baritone().survival();
         if (args.empty()) {
