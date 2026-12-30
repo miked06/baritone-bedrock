@@ -731,8 +731,28 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      if (args.empty() || args.size() > 2) throw CommandError("Usage: #tower <height> [block]");
                      const int height = parseInt(args[0], "height");
                      if (height < 1 || height > 256) throw CommandError("Tower height must be 1..256");
-                     if (args.size() == 2 && bot.player().countItem(baritone::BlockFilter::normalize(args[1])) < height && !bot.player().isCreative())
+                     const std::string block = args.size() == 2 ? baritone::BlockFilter::normalize(args[1]) : "";
+                     if (!block.empty() && bot.player().countItem(block) < height && !bot.player().isCreative())
                          throw CommandError("Not enough of the tower block in the inventory");
+                     // The pillar movement only places acceptableThrowawayItems and
+                     // picks the first match in the hotbar, so swap the list for the
+                     // chosen block alone (backed up, restored by #stop/#cancel).
+                     auto& throwaways = baritone::Settings::get().acceptableThrowawayItems;
+                     if (!bot.towerExtraThrowaway().empty()) {
+                         if (!bot.towerThrowawayBackup().empty()) throwaways = bot.towerThrowawayBackup();
+                         bot.towerThrowawayBackup().clear();
+                         bot.towerExtraThrowaway().clear();
+                     }
+                     if (!block.empty()) {
+                         bot.towerThrowawayBackup() = throwaways;
+                         throwaways = {block};
+                         bot.towerExtraThrowaway() = block;
+                         for (int slot = 0; slot < 9; ++slot)
+                             if (bot.player().hotbar(slot).name == block) {
+                                 bot.player().selectSlot(slot);
+                                 break;
+                             }
+                     }
                      const auto feet = feetPos(player);
                      bot.baritone().customGoal().setGoalAndPath(
                          std::make_shared<baritone::GoalBlock>(baritone::BlockPos{feet.x, feet.y + height, feet.z}));

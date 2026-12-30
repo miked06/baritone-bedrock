@@ -163,6 +163,11 @@ public:
     void disableWorldProfile();
     bool worldProfileActive() const { return settingsPerWorld_; }
     std::string worldProfilePath() const { return settingsWorldFile_.string(); }
+    // While a #tower <block> runs, acceptableThrowawayItems is replaced by
+    // that single block (the original list is backed up here and restored
+    // by cancelAll()) so the pillar movement places the chosen block.
+    std::string& towerExtraThrowaway() { return towerExtraThrowaway_; }
+    std::vector<std::string>& towerThrowawayBackup() { return towerThrowawayBackup_; }
 
     void requestUnload() { unloadRequested_ = true; }
     bool unloadRequested() const { return unloadRequested_; }
@@ -388,6 +393,8 @@ private:
     std::filesystem::path taskCheckpoint_;
     std::filesystem::path settingsWorldFile_;
     bool settingsPerWorld_ = false;
+    std::string towerExtraThrowaway_;
+    std::vector<std::string> towerThrowawayBackup_;
     bool dispatchingTask_ = false;
     uint64_t taskDiagnosticStart_ = 0;
     bool taskBuildStarted_ = false;

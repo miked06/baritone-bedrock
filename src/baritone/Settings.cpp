@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <filesystem>
 #include <fstream>
 #include <ranges>
 #include <stdexcept>
@@ -141,6 +142,9 @@ bool isModified(const SettingInfo& info) {
 }
 
 bool saveSettings(const std::string& path) {
+    std::error_code ec;
+    const auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
     std::ofstream out(path, std::ios::trunc);
     if (!out) return false;
     for (const SettingInfo& info : settingsTable()) {

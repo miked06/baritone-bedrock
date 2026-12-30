@@ -126,6 +126,12 @@ void Bot::disableWorldProfile() {
 }
 
 void Bot::cancelAll() {
+    if (!towerExtraThrowaway_.empty()) {
+        if (!towerThrowawayBackup_.empty())
+            baritone::Settings::get().acceptableThrowawayItems = towerThrowawayBackup_;
+        towerThrowawayBackup_.clear();
+        towerExtraThrowaway_.clear();
+    }
     clearPathPreview();
     setBuildAssistance(false);
     portalJourney_.cancel();
