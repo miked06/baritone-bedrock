@@ -626,6 +626,121 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      chat::info(std::format("Tunnel: {} blocks high, {} wide and {} long", height, width, depth));
                  }});
 
+    manager.add({{"flatten"}, "flatten <x1> <z1> <x2> <z2> <y> [fillBlock]",
+                 "Level a rectangle to height y with the builder: cut everything above y, and refill below it with fillBlock when given (default: cut only)",
+                 [&bot](const Args& args) {
+                     auto& player = requirePlayer();
+                     if (args.size() != 5 && args.size() != 6) throw CommandError("Usage: #flatten <x1> <z1> <x2> <z2> <y> [fillBlock]");
+                     const auto feet = feetPos(player);
+                     const int x1 = parseCoord(args[0], feet.x, "x1"), z1 = parseCoord(args[1], feet.z, "z1");
+                     const int x2 = parseCoord(args[2], feet.x, "x2"), z2 = parseCoord(args[3], feet.z, "z2");
+                     const int y = parseCoord(args[4], feet.y, "y");
+                     const int minX = std::min(x1, x2), maxX = std::max(x1, x2), minZ = std::min(z1, z2), maxZ = std::max(z1, z2);
+                     const int dx = maxX - minX + 1, dz = maxZ - minZ + 1;
+                     if (dx * dz > 4096) throw CommandError("Flatten area must be at most 4096 blocks");
+                     auto snap = platform::WorldTracker::get().snapshot();
+                     if (!snap) throw CommandError("No world snapshot yet; try again in a moment");
+                     baritone::BlockStateInterface bsi(snap);
+                     int minTop = INT_MAX, maxTop = INT_MIN;
+                     for (int x = minX; x <= maxX; ++x)
+                         for (int z = minZ; z <= maxZ; ++z) {
+                             int top = feet.y - 32;
+                             for (int yy = feet.y + 32; yy >= feet.y - 32; --yy)
+                                 if (bsi.props(x, yy, z).type != baritone::BlockType::Air) {
+                                     top = yy;
+                                     break;
+                                 }
+                             minTop = std::min(minTop, top);
+                             maxTop = std::max(maxTop, top);
+                         }
+                     const int originY = std::min(minTop, y);
+                     const int sizeY = std::max(maxTop, y) - originY + 1;
+                     std::vector<baritone::CompositeSchematic::Part> parts;
+                     if (maxTop >= y)
+                         parts.push_back({{0, y - originY, 0},
+                                          std::make_shared<baritone::FillSchematic>(baritone::BlockPos{dx, maxTop - y + 1, dz},
+                                                                                      baritone::DesiredBlock::air())});
+                     if (args.size() == 6 && y > minTop)
+                         parts.push_back({{0, minTop - originY, 0},
+                                          std::make_shared<baritone::FillSchematic>(baritone::BlockPos{dx, y - minTop, dz},
+                                                                                      baritone::DesiredBlock::block(baritone::BlockFilter::normalize(args[5])))});
+                     if (parts.empty()) {
+                         chat::info("Flatten: area is already at the target height");
+                         return;
+                     }
+                     bot.baritone().builder().build("flatten",
+                                                    std::make_shared<baritone::CompositeSchematic>(baritone::BlockPos{dx, sizeY, dz}, std::move(parts)),
+                                                    baritone::BlockPos{minX, originY, minZ});
+                     chat::info(std::format("Flatten: {}x{} area to y={}{}", dx, dz, y, args.size() == 6 ? " (with refill)" : " (cut only)"));
+                 }});
+
+    const auto earthDir = [](const std::string& token) {
+        if (token == "east") return std::pair{1, 0};
+        if (token == "west") return std::pair{-1, 0};
+        if (token == "north") return std::pair{0, -1};
+        if (token == "south") return std::pair{0, 1};
+        throw CommandError("Direction must be north, south, east or west");
+    };
+
+    manager.add({{"staircase"}, "staircase <north|south|east|west> <length> [block]",
+                 "Build ascending full-block steps from your position in a direction (with headroom clearance)",
+                 [&bot, earthDir](const Args& args) {
+                     auto& player = requirePlayer();
+                     if (args.size() != 2 && args.size() != 3) throw CommandError("Usage: #staircase <direction> <length> [block]");
+                     const auto [dx, dz] = earthDir(args[0]);
+                     const int length = parseInt(args[1], "length");
+                     if (length < 1 || length > 64) throw CommandError("Staircase length must be 1..64");
+                     const std::string block = args.size() == 3 ? baritone::BlockFilter::normalize(args[2]) : "minecraft:dirt";
+                     const auto feet = feetPos(player);
+                     const baritone::BlockPos size{dx != 0 ? length : 1, length + 2, dz != 0 ? length : 1};
+                     const baritone::BlockPos origin{feet.x + (dx < 0 ? -length : 0), feet.y - 1, feet.z + (dz < 0 ? -length : 0)};
+                     std::vector<baritone::CompositeSchematic::Part> parts;
+                     for (int step = 0; step < length; ++step) {
+                         const int along = dx > 0 ? step + 1 : dx < 0 ? length - 1 - step : step + 1;
+                         const int alongZ = dz > 0 ? step + 1 : dz < 0 ? length - 1 - step : step + 1;
+                         const baritone::BlockPos at{dx != 0 ? along : 0, step, dz != 0 ? alongZ : 0};
+                         parts.push_back({at, std::make_shared<baritone::FillSchematic>(baritone::BlockPos{1, 1, 1}, baritone::DesiredBlock::block(block))});
+                         parts.push_back({{at.x, at.y + 1, at.z},
+                                          std::make_shared<baritone::FillSchematic>(baritone::BlockPos{1, 2, 1}, baritone::DesiredBlock::air())});
+                     }
+                     bot.baritone().builder().build("staircase", std::make_shared<baritone::CompositeSchematic>(size, std::move(parts)), origin);
+                     chat::info(std::format("Staircase: {} steps {} from {},{}", length, args[0], feet.x, feet.z));
+                 }});
+
+    manager.add({{"bridge"}, "bridge <north|south|east|west> <length> [width] [block]",
+                 "Place a flat bridge floor at feet level extending in a direction (then walk or #goto across it)",
+                 [&bot, earthDir](const Args& args) {
+                     auto& player = requirePlayer();
+                     if (args.size() < 2 || args.size() > 4) throw CommandError("Usage: #bridge <direction> <length> [width] [block]");
+                     const auto [dx, dz] = earthDir(args[0]);
+                     const int length = parseInt(args[1], "length");
+                     const int width = args.size() >= 3 ? parseInt(args[2], "width") : 1;
+                     if (length < 1 || length > 128 || width < 1 || width > 4) throw CommandError("Bridge length 1..128, width 1..4");
+                     const std::string block = args.size() == 4 ? baritone::BlockFilter::normalize(args[3]) : "minecraft:dirt";
+                     const auto feet = feetPos(player);
+                     const baritone::BlockPos size{dx != 0 ? length : width, 1, dz != 0 ? length : width};
+                     const baritone::BlockPos origin{feet.x + (dx > 0 ? 1 : dx < 0 ? -length : 0), feet.y - 1,
+                                                     feet.z + (dz > 0 ? 1 : dz < 0 ? -length : 0)};
+                     bot.baritone().builder().build("bridge",
+                                                    std::make_shared<baritone::FillSchematic>(size, baritone::DesiredBlock::block(block)), origin);
+                     chat::info(std::format("Bridge: {} long, {} wide, {} from {},{}", length, width, args[0], feet.x, feet.z));
+                 }});
+
+    manager.add({{"tower"}, "tower <height> [block]",
+                 "Pillar straight up by building blocks under your feet to the target height",
+                 [&bot](const Args& args) {
+                     auto& player = requirePlayer();
+                     if (args.empty() || args.size() > 2) throw CommandError("Usage: #tower <height> [block]");
+                     const int height = parseInt(args[0], "height");
+                     if (height < 1 || height > 256) throw CommandError("Tower height must be 1..256");
+                     if (args.size() == 2 && bot.player().countItem(baritone::BlockFilter::normalize(args[1])) < height && !bot.player().isCreative())
+                         throw CommandError("Not enough of the tower block in the inventory");
+                     const auto feet = feetPos(player);
+                     bot.baritone().customGoal().setGoalAndPath(
+                         std::make_shared<baritone::GoalBlock>(baritone::BlockPos{feet.x, feet.y + height, feet.z}));
+                     chat::info(std::format("Tower: pillaring up {} blocks to y={}", height, feet.y + height));
+                 }});
+
     manager.add({{"axis", "highway"}, "axis", "Go to the nearest axis or diagonal (y = axisHeight)",
                  [&bot](const Args&) {
                      requirePlayer();

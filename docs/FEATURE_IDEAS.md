@@ -68,7 +68,7 @@ native function relocated in the current game dump first (see
 | Full textured ghost blocks | Real block models instead of flat PNG textures in the preview (`#ghostpack` is the current step). | L |
 | Multi-schematic projects | A queue/library of constructions, not just one active placement. | M |
 | Auto-supply during build | The builder fetches missing materials from registered chests and resumes, generalized beyond `#restock auto`. | M |
-| Earthworks commands | `#flatten`, `#staircase`, `#drain`, `#bridge`, `#tower` next to `#quarry`/`#tunnel`. | S/M |
+| Earthworks commands | **Implemented (2026-12-30):** `#flatten <x1> <z1> <x2> <z2> <y> [fillBlock]` (builder CompositeSchematic: air cut above y plus optional refill below, ≤4096 blocks), `#staircase <dir> <length> [block]` (ascending full-block steps with headroom clearance), `#bridge <dir> <length> [width] [block]` (flat floor strip), `#tower <height> [block]` (pillar via goto validation). `#flatten` live-verified (a 5x5 dirt mound leveled to grade); staircase/bridge/tower ride the verified builder/goto paths but their live staging was blocked by a full test inventory and a bot wedge (watchdog stall) before completion could be observed. `#drain` not implemented. | S/M |
 | Persistent history & rollback | `#history undo` saved between sessions, with a snapshot before large jobs. | M |
 
 ## P2/P3 — interface, exploration, tooling
