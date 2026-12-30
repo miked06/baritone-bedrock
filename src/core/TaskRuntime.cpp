@@ -94,6 +94,44 @@ baritone::TaskOutcome Bot::startTask(const baritone::Task& task) {
     } else if (task.kind == "restock") {
         if (args.size() < 2 || args.size() > 3) throw std::invalid_argument("Restock node needs item, absolute inventory target and optional source");
         baritone_->logistics().start({{args[0], command::parseInt(args[1], "target")}}, args.size() == 3 ? args[2] : "");
+    } else if (task.kind == "smelt") {
+        if (args.size() != 4) throw std::invalid_argument("Smelt node needs station, input item, output item and absolute output target");
+        const auto at = baritone_->storage().locations().find(args[0]);
+        if (at == baritone_->storage().locations().end()) throw std::invalid_argument("Unknown furnace station");
+        const int target = command::parseInt(args[3], "absolute output target");
+        if (target < 1 || target > 2304) throw std::invalid_argument("Output target must be 1..2304");
+        const std::string input = BlockFilter::normalize(args[1]), output = BlockFilter::normalize(args[2]);
+        const int remaining = target - player_.countItem(output);
+        if (remaining <= 0) return {TaskStatus::Succeeded, {}};
+        const int available = std::min(remaining, player_.countItem(input));
+        if (available <= 0) return {TaskStatus::Blocked, "No input items to smelt in the inventory"};
+        const auto [fuel, capacity] = FishSessionProcess::pickFuel(player_);
+        if (fuel.empty()) return {TaskStatus::Blocked, "No furnace fuel in the inventory"};
+        const int toCook = std::min(available, player_.countItem(fuel) * capacity);
+        const int toBurn = (toCook + capacity - 1) / capacity;
+        baritone_->smelt().start(at->second, input, output, toCook, fuel, toBurn);
+    } else if (task.kind == "fish") {
+        if (args.size() != 3) throw std::invalid_argument("Fish node needs catch target, deposit location or -, cook location or -");
+        const int target = command::parseInt(args[0], "catch target");
+        if (target < 1 || target > 100000) throw std::invalid_argument("Catch target must be 1..100000");
+        const auto& locations = baritone_->storage().locations();
+        const std::string deposit = args[1] == "-" ? "" : args[1];
+        const std::string cook = args[2] == "-" ? "" : args[2];
+        if ((!deposit.empty() && !locations.contains(deposit)) || (!cook.empty() && !locations.contains(cook)))
+            throw std::invalid_argument("Unknown fish session location");
+        fishSession_->start(deposit, cook, 16, false, target);
+    } else if (task.kind == "farm") {
+        if (args.size() != 1) throw std::invalid_argument("Farm node needs a radius");
+        const int radius = command::parseInt(args[0], "radius");
+        if (radius < 0 || radius > 256) throw std::invalid_argument("Radius must be 0..256");
+        baritone_->farm().farm(radius, baritone_->playerFeet());
+    } else if (task.kind == "collect") {
+        if (args.size() < 2) throw std::invalid_argument("Collect node needs radius, picked target and optional item names");
+        const int radius = command::parseInt(args[0], "radius");
+        const int target = command::parseInt(args[1], "picked target");
+        if (radius < 0 || radius > 256 || target < 1 || target > 100000) throw std::invalid_argument("Invalid collect radius/target");
+        std::vector<std::string> items(args.begin() + 2, args.end());
+        baritone_->collect().collect(baritone_->playerFeet(), radius, std::move(items), false, target);
     } else throw std::invalid_argument("Unsupported task kind: " + task.kind);
     return {};
 }
@@ -105,6 +143,23 @@ baritone::TaskOutcome Bot::pollTask(const baritone::Task& task) {
     if (task.kind == "restock") {
         if (baritone_->logistics().isActive()) return {};
         return {baritone_->logistics().succeeded() ? TaskStatus::Succeeded : TaskStatus::Blocked, baritone_->logistics().failure()};
+    }
+    if (task.kind == "smelt") {
+        if (baritone_->smelt().isActive()) return {};
+        return {baritone_->smelt().succeeded() ? TaskStatus::Succeeded : TaskStatus::Blocked, baritone_->smelt().failure()};
+    }
+    if (task.kind == "fish") {
+        if (fishSession_ && fishSession_->active()) return {};
+        return {fishSession_ && fishSession_->succeeded() ? TaskStatus::Succeeded : TaskStatus::Blocked,
+                fishSession_ ? fishSession_->failure() : std::string{"Fishing session is not available"}};
+    }
+    if (task.kind == "farm") {
+        if (baritone_->farm().isActive()) return {};
+        return {baritone_->farm().failure().empty() ? TaskStatus::Succeeded : TaskStatus::Blocked, baritone_->farm().failure()};
+    }
+    if (task.kind == "collect") {
+        if (baritone_->collect().isActive()) return {};
+        return {baritone_->collect().succeeded() ? TaskStatus::Succeeded : TaskStatus::Blocked, baritone_->collect().failure()};
     }
     if (task.kind == "produce") {
         if(baritone_->produce().isActive())return {};
@@ -222,7 +277,7 @@ void Bot::tickTasks() {
     if (baritone_->workshop().isActive() || baritone_->shulker().isActive()) return;
     const auto& activeKind=tasks_.tasks().at(tasks_.currentIndex()).kind;
     if ((baritone_->produce().isActive() && activeKind!="produce") || (baritone_->production().executing() && activeKind!="produce") || (baritone_->logistics().isActive() && activeKind!="produce" && activeKind!="loadout" && activeKind!="restock") || baritone_->construction().isActive() || baritone_->undo().isActive() || baritone_->repair().isActive() || baritone_->mending().isActive() || baritone_->rail().isActive() || miningActive_ || portalJourney_.active()) return;
-    if ((baritone_->craft().isActive() && activeKind!="produce") || baritone_->smelt().isActive()) return;
+    if ((baritone_->craft().isActive() && activeKind!="produce") || (baritone_->smelt().isActive() && activeKind!="smelt")) return;
     if (baritone_->storage().isActive()) {
         const auto& kind = tasks_.tasks().at(tasks_.currentIndex()).kind;
         if (kind != "withdraw" && kind != "deposit" && kind!="produce" && kind!="loadout" && kind!="restock") return;

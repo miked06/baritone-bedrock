@@ -21,12 +21,15 @@ public:
     using Process::Process;
 
     // radius 0 = unlimited distance from the centre. items empty = all drops.
-    void collect(BlockPos center, int radius, std::vector<std::string> items, bool returnToStart);
+    // pickedTarget > 0 stops the loop (succeeded) once that many drops were picked.
+    void collect(BlockPos center, int radius, std::vector<std::string> items, bool returnToStart, int pickedTarget = 0);
     bool isActive() override { return active_; }
     std::optional<PathingCommand> onTick(bool calcFailed, bool isSafeToCancel) override;
     void onLostControl() override { active_ = false; }
     std::string displayName() const override { return "Collecting drops"; }
     int picked() const { return picked_; }
+    bool succeeded() const { return succeeded_; }
+    const std::string& failure() const { return failure_; }
     BlockPos center() const { return center_; }
 
 private:
@@ -35,6 +38,9 @@ private:
     int radius_ = 0;
     std::unordered_set<std::string> items_;
     bool returnToStart_ = true;
+    int pickedTarget_ = 0;
+    bool succeeded_ = false;
+    std::string failure_;
     uint64_t ticks_ = 0;
     int picked_ = 0;
     uint64_t targetId_ = 0;

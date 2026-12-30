@@ -594,6 +594,12 @@ void Bot::onTick(void* level) {
             process ? process->displayName() : "Idle", tasks_.running() ? "Running" : "Paused", tasks_.currentIndex(), tasks_.tasks().size(),
             baritone::Settings::get().allowBreak ? "true" : "false", baritone::Settings::get().allowPlace ? "true" : "false");
         status += "world_key=" + worldKey_ + "\n";
+        if (tasks_.currentIndex() < tasks_.tasks().size()) {
+            const auto& current = tasks_.tasks().at(tasks_.currentIndex());
+            std::string text = current.kind;
+            for (const auto& argument : current.arguments) text += " " + argument;
+            status += "task_text=" + text + "\n";
+        }
         if (schematics_.loaded()) status += std::format("schematic={}\norigin={}\n", schematics_.name(), schematics_.origin());
         if(assistEnabled_)status+="build_assistance="+(assistHint_?std::format("{} at {}: {}",assistHint_->item,assistHint_->position,assistHint_->guidance):std::string("No supported missing block nearby"))+"\n";
         if (!workflowFile_.empty()) { auto path = workflowFile_.u8string(); status += "workflow_file=" + std::string(path.begin(), path.end()) + "\n"; }

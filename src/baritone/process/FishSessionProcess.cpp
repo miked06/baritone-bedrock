@@ -48,12 +48,20 @@ const std::vector<std::pair<const char*, int>>& fuels() {
 
 }  // namespace
 
-void FishSessionProcess::start(std::string depositLocation, std::string cookLocation, int cookThreshold, bool trashJunk) {
+std::pair<std::string, int> FishSessionProcess::pickFuel(const PlayerContext& player) {
+    for (const auto& [name, capacity] : fuels())
+        if (player.countItem(name) > 0) return {name, capacity};
+    return {"", 0};
+}
+
+void FishSessionProcess::start(std::string depositLocation, std::string cookLocation, int cookThreshold, bool trashJunk, int fishTarget) {
     stop();
     depositLocation_ = std::move(depositLocation);
     cookLocation_ = std::move(cookLocation);
     cookThreshold_ = cookThreshold;
     trashJunk_ = trashJunk;
+    fishTarget_ = fishTarget;
+    succeeded_ = false;
     failure_.clear();
     fishCaught_ = junkCaught_ = treasureCaught_ = 0;
     cookQueue_.clear();
@@ -229,6 +237,12 @@ void FishSessionProcess::tick() {
             }
             if (ticks_ % 100 == 0) {
                 updateCounters();
+                if (fishTarget_ > 0 && fishCaught_ >= fishTarget_) {
+                    succeeded_ = true;
+                    baritone_.logDirect(std::format("Fishing session: catch target reached ({} fish)", fishCaught_));
+                    stop();
+                    return;
+                }
                 if (!cookLocation_.empty() && rawFishTotal() >= cookThreshold_) {
                     beginCook();
                     return;
@@ -251,17 +265,8 @@ void FishSessionProcess::tick() {
                 cookQueue_.erase(cookQueue_.begin());
                 const int available = baritone_.player().countItem(raw);
                 if (available <= 0) return;
-                std::string fuel;
-                int capacity = 0, fuelAvailable = 0;
-                for (const auto& [name, cap] : fuels()) {
-                    const int have = baritone_.player().countItem(name);
-                    if (have > 0) {
-                        fuel = name;
-                        capacity = cap;
-                        fuelAvailable = have;
-                        break;
-                    }
-                }
+                auto [fuel, capacity] = pickFuel(baritone_.player());
+                const int fuelAvailable = fuel.empty() ? 0 : baritone_.player().countItem(fuel);
                 if (fuel.empty()) {
                     baritone_.logDirect(std::format("Fishing session: no furnace fuel to cook {} ({}), leaving raw", raw, available), true);
                     return;

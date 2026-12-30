@@ -1608,7 +1608,26 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
                 task.arguments.push_back(std::to_string(target));
             }
             else if (task.kind == "verify" && task.arguments.empty()) {}
-            else throw CommandError("Tasks: goto x y z; build file [x y z]; mine quantity block...; wait seconds; inventory item quantity; verify");
+            else if (task.kind == "produce" && (task.arguments.size() == 3 || task.arguments.size() == 4) && parseInt(task.arguments[2], "output target") > 0) {}
+            else if (task.kind == "harvest" && task.arguments.size() == 3) {
+                try { (void)baritone::FarmProcess::cropDrop(task.arguments[0]); } catch (const std::exception& error) { throw CommandError(error.what()); }
+                if (parseInt(task.arguments[1], "target") < 1 || parseInt(task.arguments[2], "radius") < 1) throw CommandError("Harvest target/radius must be positive");
+            }
+            else if (task.kind == "gather" && task.arguments.size() == 3) {
+                const baritone::BlockFilter filter({task.arguments[0]});
+                if (!filter.dropNames().contains(baritone::BlockFilter::normalize(task.arguments[1])) || parseInt(task.arguments[2], "target") < 1)
+                    throw CommandError("Gather block must drop the target item");
+            }
+            else if (task.kind == "smelt" && task.arguments.size() == 4 && parseInt(task.arguments[3], "output target") > 0) {}
+            else if (task.kind == "fish" && task.arguments.size() == 3 && parseInt(task.arguments[0], "catch target") > 0) {
+                const auto& locations = bot.baritone().storage().locations();
+                if ((task.arguments[1] != "-" && !locations.contains(task.arguments[1])) ||
+                    (task.arguments[2] != "-" && !locations.contains(task.arguments[2])))
+                    throw CommandError("Fish deposit/cook locations must be registered (or -)");
+            }
+            else if (task.kind == "farm" && task.arguments.size() == 1 && parseInt(task.arguments[0], "radius") >= 0 && parseInt(task.arguments[0], "radius") <= 256) {}
+            else if (task.kind == "collect" && task.arguments.size() >= 2 && parseInt(task.arguments[0], "radius") >= 0 && parseInt(task.arguments[0], "radius") <= 256 && parseInt(task.arguments[1], "picked target") > 0) {}
+            else throw CommandError("Tasks: goto x y z; build file [x y z]; mine quantity block...; wait seconds; inventory item quantity; verify; produce station item target [supply]; harvest crop target radius; gather block item target; smelt station input output target; fish target deposit|- cook|-; farm radius; collect radius target [items...]");
             queue.bind(bot.identity()); queue.add(std::move(task)); bot.saveTasks();
             chat::info("Task added and checkpointed; #task resume starts the workflow"); return;
         }

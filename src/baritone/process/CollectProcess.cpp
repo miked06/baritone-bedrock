@@ -8,11 +8,14 @@
 
 namespace baritone {
 
-void CollectProcess::collect(BlockPos center, int radius, std::vector<std::string> items, bool returnToStart) {
+void CollectProcess::collect(BlockPos center, int radius, std::vector<std::string> items, bool returnToStart, int pickedTarget) {
     onLostControl();
     center_ = center;
     radius_ = radius;
     returnToStart_ = returnToStart;
+    pickedTarget_ = pickedTarget;
+    succeeded_ = false;
+    failure_.clear();
     items_.clear();
     for (auto& item : items) items_.insert(BlockFilter::normalize(item));
     ignoredUntil_.clear();
@@ -60,6 +63,12 @@ std::optional<PathingCommand> CollectProcess::onTick(bool calcFailed, bool) {
         // past or despawned. Count it only when we actually reached it.
         if (baritone_.playerFeet().distSq(targetBlock_) <= 4) ++picked_;
         targetId_ = 0;
+        if (pickedTarget_ > 0 && picked_ >= pickedTarget_) {
+            succeeded_ = true;
+            baritone_.logDirect(std::format("Collection complete: {} drop(s) picked up", picked_));
+            onLostControl();
+            return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
+        }
     }
     if (calcFailed && targetId_) {
         ignoredUntil_[targetId_] = ticks_ + 20 * 180;

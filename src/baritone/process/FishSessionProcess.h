@@ -20,10 +20,14 @@ class FishSessionProcess {
 public:
     explicit FishSessionProcess(Baritone& baritone) : baritone_(baritone) {}
 
-    void start(std::string depositLocation, std::string cookLocation, int cookThreshold, bool trashJunk);
+    // fishTarget > 0 stops the session (succeeded) once that many fish were caught.
+    void start(std::string depositLocation, std::string cookLocation, int cookThreshold, bool trashJunk, int fishTarget = 0);
     void stop();
     bool active() const { return active_; }
+    bool succeeded() const { return succeeded_; }
     const std::string& failure() const { return failure_; }
+    // First available furnace fuel in the inventory: (item name, smelt capacity), ("", 0) if none.
+    static std::pair<std::string, int> pickFuel(const PlayerContext& player);
     int fishCaught() const { return fishCaught_; }
     int junkCaught() const { return junkCaught_; }
     int treasureCaught() const { return treasureCaught_; }
@@ -44,7 +48,8 @@ private:
     Baritone& baritone_;
     std::string depositLocation_, cookLocation_, failure_;
     int cookThreshold_ = 16;
-    bool trashJunk_ = false;
+    int fishTarget_ = 0;
+    bool trashJunk_ = false, succeeded_ = false;
     Phase phase_ = Phase::Fish;
     bool active_ = false, returning_ = false;
     BlockPos fishSpot_{};
