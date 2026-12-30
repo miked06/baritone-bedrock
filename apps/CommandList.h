@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 147> panelCommands{{
+inline constexpr std::array<PanelCommand, 151> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -23,6 +23,7 @@ inline constexpr std::array<PanelCommand, 147> panelCommands{{
     {"break", "break <dx> <dy> <dz>", "Dev: break a block (relative to feet)"},
     {"breed", "breed <species> <babies> [radius] [name:<text>]", "Repeatedly breed a species (cow, mooshroom, sheep, chicken, pig, rabbit) until that many babies are born; needs the animals' feed in the inventory; name: restricts to animals with that custom name"},
     {"brew", "brew <station> <fuelSlot> <ingredientSlot> <bottleSlot> [repeats]|status", "Brew potions at a registered brewing stand (blaze powder + ingredient + water bottles; slots 0-35)"},
+    {"bridge", "bridge <north|south|east|west> <length> [width] [block]", "Place a flat bridge floor at feet level extending in a direction (then walk or #goto across it)"},
     {"build", "build [name] [x y z]", "Build a file from the schematics folder (.mcstructure, .schem, .litematic; no arguments: list files)"},
     {"calc", "calc <x> [y] <z> | clear", "Preview a path and its required block actions without moving"},
     {"cartography", "cartography <station> <inputSlot> <additionalSlot> [repeats]|status", "Clone/zoom/lock a map at a registered cartography table (filled map + empty map/glass pane/compass; slots 0-35)"},
@@ -53,6 +54,7 @@ inline constexpr std::array<PanelCommand, 147> panelCommands{{
     {"find", "find <block> [block...]", "Show known block locations (loaded chunks and cache)"},
     {"findbiome", "findbiome <snowy|desert|jungle|savanna|badlands|mushroom|deep_dark|taiga|mangrove|cherry|pale_garden|stop>", "Announce when terrain matching the biome heuristic is detected nearby (travel or #explore to search)"},
     {"fish", "fish [deposit <chest>] [cook <furnace> [threshold]] [trashjunk]|stop|status", "Fish from nearby water: cast, reel in on a bite and repeat; with deposit/cook the session tracks catches, cooks raw fish at a registered furnace and deposits at a registered chest (trashjunk also deposits junk)"},
+    {"flatten", "flatten <x1> <z1> <x2> <z2> <y> [fillBlock]", "Level a rectangle to height y with the builder: cut everything above y, and refill below it with fillBlock when given (default: cut only)"},
     {"follow", "follow <players | player <name> | entities | entity <type>> [baby|adult] [name:<text>] [dist:<n>]", "Follow players or entities, optionally filtered by age, custom name and max distance"},
     {"forcecancel", "forcecancel", "Cancel everything, including the current movement"},
     {"gather", "gather [full|remaining] [chest...]; list; status; stop; exclude <item>; include <item>; craft <table> [furnace]", "Mine (and optionally craft) every material of the loaded schematic, depositing at registered chests"},
@@ -129,6 +131,7 @@ inline constexpr std::array<PanelCommand, 147> panelCommands{{
     {"slot", "slot <0-8>", "Dev: select a hotbar slot"},
     {"smelt", "smelt station input output count fuel fuelCount", "Load an empty registered furnace, wait for a one-to-one recipe and collect the output"},
     {"smith", "smith <station> <inputSlot> <materialSlot> [templateSlot] [repeats]|status", "Upgrade or trim an item at a registered smithing table (slots 0-35; template optional; repeats 1-64)"},
+    {"staircase", "staircase <north|south|east|west> <length> [block]", "Build ascending full-block steps from your position in a direction (with headroom clearance)"},
     {"stationdump", "stationdump [tag]", "Dev: log open-container controllers and views"},
     {"stonecut", "stonecut <station> <inputSlot> <outputItem> [repeats]|status", "Cut stone-family blocks at a registered stonecutter (input slot 0-35)"},
     {"stop", "stop", "Stop all bot activity"},
@@ -141,6 +144,7 @@ inline constexpr std::array<PanelCommand, 147> panelCommands{{
     {"terrain", "terrain dump [radius] [below] [above] [x y z]", "Dev: write the blocks around you, as the pathfinder sees them, for offline replay"},
     {"testdiscard", "testdiscard slot expectedItem expectedCount", "Dev: discard an exact Creative test stack through the normal inventory action"},
     {"thisway", "thisway <distance>", "Go straight in the direction you are looking"},
+    {"tower", "tower <height> [block]", "Pillar straight up by building blocks under your feet to the target height"},
     {"trade", "trade <giveSlot> <count> [maxTrades]; status", "Trade repeatedly with the nearest villager from an inventory slot"},
     {"trees", "trees [count]", "Harvest complete trees in the selection and replant matching saplings"},
     {"tunnel", "tunnel [height width depth]", "Dig straight ahead (with dimensions: clear the area using the builder)"},
