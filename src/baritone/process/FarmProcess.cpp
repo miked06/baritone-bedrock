@@ -11,17 +11,31 @@ namespace baritone {
 namespace {
 
 // Java FarmProcess scan: the Harvest blocks, plus farmland and jungle logs with
-// replantCrops, plus soul sand with replantNetherWart
-std::vector<std::string> scannedBlocks() {
+// replantCrops, plus soul sand with replantNetherWart. Support blocks for
+// berry/mushroom/chorus/kelp replanting are only scanned while the matching
+// planting item is carried (the scan list drives the whole search radius).
+std::vector<std::string> scannedBlocks(const PlayerContext& player) {
     std::vector<std::string> blocks{
         "wheat", "carrots", "potatoes", "beetroot", "pumpkin", "melon_block", "nether_wart", "cocoa", "reeds", "bamboo", "cactus",
-        "sweet_berry_bush", "bee_nest", "beehive",
+        "sweet_berry_bush", "bee_nest", "beehive", "kelp", "red_mushroom", "brown_mushroom", "chorus",
     };
     const Settings& s = Settings::get();
     if (s.replantCrops) {
         blocks.push_back("farmland");
         blocks.push_back("jungle_log");
         if (s.replantNetherWart) blocks.push_back("soul_sand");
+    }
+    const auto addSupports = [&](std::initializer_list<const char*> supports) {
+        for (const char* support : supports)
+            if (std::ranges::find(blocks, support) == blocks.end()) blocks.emplace_back(support);
+    };
+    if (s.allowPlace && s.replantCrops) {
+        if (player.countItem("minecraft:sweet_berries") > 0) addSupports({"grass_block", "dirt"});
+        if (player.countItem("minecraft:red_mushroom") > 0 || player.countItem("minecraft:brown_mushroom") > 0)
+            addSupports({"dirt", "grass_block", "podzol", "mycelium", "coarse_dirt", "stone", "sand", "red_sand"});
+        if (player.countItem("minecraft:chorus_fruit") > 0) addSupports({"end_stone"});
+        if (player.countItem("minecraft:kelp") > 0)
+            addSupports({"dirt", "grass_block", "sand", "gravel", "clay", "podzol", "mycelium", "soul_sand"});
     }
     return blocks;
 }
@@ -31,7 +45,8 @@ bool isCropDrop(const std::string& item) {
         "minecraft:wheat", "minecraft:wheat_seeds", "minecraft:carrot", "minecraft:potato", "minecraft:poisonous_potato",
         "minecraft:beetroot", "minecraft:beetroot_seeds", "minecraft:melon_slice", "minecraft:pumpkin",
         "minecraft:sugar_cane", "minecraft:cactus", "minecraft:nether_wart", "minecraft:cocoa_beans", "minecraft:bamboo",
-        "minecraft:sweet_berries", "minecraft:honeycomb",
+        "minecraft:sweet_berries", "minecraft:honeycomb", "minecraft:kelp", "minecraft:red_mushroom", "minecraft:brown_mushroom",
+        "minecraft:chorus_fruit",
     };
     return drops.contains(item);
 }
@@ -43,6 +58,9 @@ bool isBonemealable(const BlockProps& p) {
            p.name != "minecraft:bee_nest" && p.name != "minecraft:beehive";
 }
 bool isSweetBerries(const HotbarStack& s) { return s.name == "minecraft:sweet_berries"; }
+bool isMushroomItem(const HotbarStack& s) { return s.name == "minecraft:red_mushroom" || s.name == "minecraft:brown_mushroom"; }
+bool isChorusFruit(const HotbarStack& s) { return s.name == "minecraft:chorus_fruit"; }
+bool isKelpItem(const HotbarStack& s) { return s.name == "minecraft:kelp"; }
 bool isShears(const HotbarStack& s) { return s.name == "minecraft:shears"; }
 bool isGlassBottle(const HotbarStack& s) { return s.name == "minecraft:glass_bottle"; }
 
@@ -84,8 +102,16 @@ void FarmProcess::harvest(std::string crop,int additional,int range,BlockPos cen
 }
 
 bool FarmProcess::readyForHarvest(CalculationContext& ctx, const BlockPos& pos, const BlockProps& p) {
-    if (p.matureGrowth > 0) return p.growth >= p.matureGrowth;
     const std::string& n = p.name;
+    // Column plants: chorus breaks at the bottom segment so the whole
+    // column drops. Kelp is the opposite: the top segment is the one
+    // reachable from the surface (the column itself blocks the ray to
+    // lower segments), and it regrows upward after the break.
+    if (n == "minecraft:chorus")
+        return ctx.props(pos.x, pos.y + 1, pos.z).name == n && ctx.props(pos.x, pos.y - 1, pos.z).name != n;
+    if (n == "minecraft:kelp") return ctx.props(pos.x, pos.y + 1, pos.z).name != n;
+    if (n == "minecraft:red_mushroom" || n == "minecraft:brown_mushroom") return true;
+    if (p.matureGrowth > 0) return p.growth >= p.matureGrowth;
     if (n == "minecraft:pumpkin" || n == "minecraft:melon_block") return true;
     if (n == "minecraft:reeds" || n == "minecraft:cactus" || n == "minecraft:bamboo") {
         // replantCrops: keep the bottom block so it regrows, else take it all
@@ -111,7 +137,7 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     const int interval = st.mineGoalUpdateInterval;
     if (initialScan || (interval > 0 && tickCount_ % interval == 0)) {
         // Java scanChunkRadius(ctx, scan, farmMaxScanSize, 10, 10)
-        scan_.start(baritone_.world(), BlockFilter(harvestBlock_.empty()?scannedBlocks():std::vector<std::string>{harvestBlock_}), baritone_.playerFeet(), st.farmMaxScanSize, 10);
+        scan_.start(baritone_.world(), BlockFilter(harvestBlock_.empty()?scannedBlocks(baritone_.player()):std::vector<std::string>{harvestBlock_}), baritone_.playerFeet(), st.farmMaxScanSize, 10);
     }
     ++tickCount_;
     if (auto result = scan_.poll()) locations_ = std::move(*result);
@@ -119,7 +145,7 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     const Selection* selection = (!harvestBlock_.empty() || st.farmUsingSelection) && !baritone_.selections().all().empty()
         ? &baritone_.selections().all().back() : nullptr;
 
-    std::vector<BlockPos> toBreak, openFarmland, bonemealable, openSoulSand, openLog, openBerry, toHoney;
+    std::vector<BlockPos> toBreak, openFarmland, bonemealable, openSoulSand, openLog, openBerry, toHoney, openMushroom, openChorus, openKelp;
     for (const BlockPos& pos : *locations_) {
         if (!ctx.permitsModify(pos) || !ctx.permitsModify(pos.above())) continue;
         if (selection && !selection->contains(pos)) continue;
@@ -150,6 +176,19 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
         }
         if ((p.name == "minecraft:grass_block" || p.name == "minecraft:dirt") && airAbove && st.allowPlace && harvestBlock_.empty())
             openBerry.push_back(pos);
+        if (st.allowPlace && harvestBlock_.empty()) {
+            if (airAbove && (p.name == "minecraft:podzol" || p.name == "minecraft:mycelium" || p.name == "minecraft:coarse_dirt" ||
+                             p.name == "minecraft:stone" || p.name == "minecraft:sand" || p.name == "minecraft:red_sand" ||
+                             p.name == "minecraft:grass_block" || p.name == "minecraft:dirt"))
+                openMushroom.push_back(pos);
+            if (airAbove && p.name == "minecraft:end_stone") openChorus.push_back(pos);
+            const BlockProps& aboveProps = ctx.props(pos.x, pos.y + 1, pos.z);
+            if (aboveProps.fluid == Fluid::Water &&
+                (p.name == "minecraft:dirt" || p.name == "minecraft:grass_block" || p.name == "minecraft:sand" ||
+                 p.name == "minecraft:gravel" || p.name == "minecraft:clay" || p.name == "minecraft:podzol" ||
+                 p.name == "minecraft:mycelium" || p.name == "minecraft:soul_sand"))
+                openKelp.push_back(pos);
+        }
         if (readyForHarvest(ctx, pos, p)) {
             if (ctx.allowBreak || ctx.allowBreakAnyway.contains(p.name)) toBreak.push_back(pos);
             continue;
@@ -160,7 +199,7 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
     // toHoney deliberately excluded: a full hive whose harvest keeps
     // missing must not keep the farm alive forever (attempts refresh below).
     if (!toBreak.empty() || !openFarmland.empty() || !openSoulSand.empty() || !openLog.empty() || !openBerry.empty() ||
-        !bonemealable.empty())
+        !openMushroom.empty() || !openChorus.empty() || !openKelp.empty() || !bonemealable.empty())
         lastActionTick_ = tickCount_;
 
     ExecContext ec{baritone_.player(), ctx, baritone_.inventory(), baritone_.playerFeet()};
@@ -198,19 +237,27 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
         if (ec.isLookingAt(pos)) controls.setInput(Input::ClickRight, true);
         return PathingCommand{nullptr, PathingCommandType::RequestPause};
     }
-    // sweet berries on open grass/dirt (aimed at the top face)
+    // Replant on open supports (aimed at the top face): sweet berries on
+    // grass/dirt, mushrooms on earthy supports, chorus fruit on end stone,
+    // kelp on underwater floors.
     {
-        std::function<bool(const HotbarStack&)> berries = isSweetBerries;
-        for (const BlockPos& pos : openBerry) {
-            if (!inReach(pos)) continue;
-            Vec3d top{pos.x + 0.5, pos.y + 1.0, pos.z + 0.5};
-            Rotation rot = rotation_utils::calcRotationFromVec3d(ec.playerHead(), top, ec.playerRotations());
-            auto hit = rayTrace(ctx.bsi, ec.playerHead(), rot, reach);
-            if (!hit || hit->pos != pos || hit->face != Direction::Up) continue;
-            if (!isSafeToCancel || !baritone_.inventory().selectItem(berries, true)) continue;
-            controls.setTarget({rot, true});
-            if (ec.isLookingAt(pos)) controls.setInput(Input::ClickRight, true);
-            return PathingCommand{nullptr, PathingCommandType::RequestPause};
+        struct SpotPlant {
+            const std::vector<BlockPos>* spots;
+            bool (*isItem)(const HotbarStack&);
+        };
+        const SpotPlant plants[] = {{&openBerry, &isSweetBerries}, {&openMushroom, &isMushroomItem}, {&openChorus, &isChorusFruit}, {&openKelp, &isKelpItem}};
+        for (const auto& plant : plants) {
+            for (const BlockPos& pos : *plant.spots) {
+                if (!inReach(pos)) continue;
+                Vec3d top{pos.x + 0.5, pos.y + 1.0, pos.z + 0.5};
+                Rotation rot = rotation_utils::calcRotationFromVec3d(ec.playerHead(), top, ec.playerRotations());
+                auto hit = rayTrace(ctx.bsi, ec.playerHead(), rot, reach);
+                if (!hit || hit->pos != pos || hit->face != Direction::Up) continue;
+                if (!isSafeToCancel || !baritone_.inventory().selectItem(plant.isItem, true)) continue;
+                controls.setTarget({rot, true});
+                if (ec.isLookingAt(pos)) controls.setInput(Input::ClickRight, true);
+                return PathingCommand{nullptr, PathingCommandType::RequestPause};
+            }
         }
     }
     // cocoa beans on the free sides of jungle logs
@@ -313,9 +360,14 @@ std::optional<PathingCommand> FarmProcess::onTick(bool calcFailed, bool isSafeTo
         for (const BlockPos& pos : bonemealable) goals.push_back(std::make_shared<GoalBlock>(pos));
     }
     {
-        std::function<bool(const HotbarStack&)> berries = isSweetBerries;
-        if (baritone_.inventory().selectItem(berries, false)) {
-            for (const BlockPos& pos : openBerry) goals.push_back(std::make_shared<GoalBlock>(pos.above()));
+        struct SpotPlant {
+            const std::vector<BlockPos>* spots;
+            bool (*isItem)(const HotbarStack&);
+        };
+        const SpotPlant plants[] = {{&openBerry, &isSweetBerries}, {&openMushroom, &isMushroomItem}, {&openChorus, &isChorusFruit}, {&openKelp, &isKelpItem}};
+        for (const auto& plant : plants) {
+            if (baritone_.inventory().selectItem(plant.isItem, false))
+                for (const BlockPos& pos : *plant.spots) goals.push_back(std::make_shared<GoalBlock>(pos.above()));
         }
     }
     for (const EntityInfo& e : baritone_.player().entities()) {
