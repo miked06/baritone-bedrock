@@ -8,7 +8,7 @@ struct PanelCommand {
     const char* description;
 };
 
-inline constexpr std::array<PanelCommand, 151> panelCommands{{
+inline constexpr std::array<PanelCommand, 152> panelCommands{{
     {"afk", "afk on|off|status", "Periodically hop so the session is not kicked for idling (pauses while the bot works)"},
     {"animals", "animals <list|breed species count [radius] [name:<text>]|harvest species count keep [radius] [name:<text>]>", "Breed confirmed adults or harvest while preserving a minimum adult population; name: restricts targets to that custom name"},
     {"assist", "assist on|off|status", "Guide manual schematic placement and select matching hotbar materials"},
@@ -159,5 +159,6 @@ inline constexpr std::array<PanelCommand, 151> panelCommands{{
     {"workflow", "workflow <node|list|run|pause|restart|clear>", "Edit a bounded graph with inventory branches, loops and failure paths"},
     {"workshop", "workshop start input output count fuel fuelCount station...; status", "Distribute a one-to-one smelting batch across empty registered furnaces and collect confirmed output"},
     {"world", "world", "Dev: show world snapshot state"},
+    {"worldprofile", "worldprofile <on|off|status>", "Per-world settings profile: when on, this world's settings file overrides the global settings.txt on entry and receives later saves"},
     {"wp", "wp [list [tag] [page] | save [tag] [name] [x y z] | info|delete|goal|goto <name|tag> [@ date] | clear <tag> | restore <n>]", "Manage this world's waypoints"},
 }};

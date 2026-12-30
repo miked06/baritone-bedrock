@@ -156,6 +156,13 @@ public:
     std::optional<baritone::BlockPos>& selectionPos1() { return selectionPos1_; }
     void saveSettings();
     int loadSettings();
+    // Per-world settings profile (#worldprofile): when enabled for the
+    // current world, the world-specific settings file takes precedence on
+    // world entry and saveSettings() writes there instead of the global file.
+    bool enableWorldProfile();
+    void disableWorldProfile();
+    bool worldProfileActive() const { return settingsPerWorld_; }
+    std::string worldProfilePath() const { return settingsWorldFile_.string(); }
 
     void requestUnload() { unloadRequested_ = true; }
     bool unloadRequested() const { return unloadRequested_; }
@@ -379,6 +386,8 @@ private:
     baritone::RecipeBook recipeBook_ = baritone::RecipeBook::vanillaBasics();
     baritone::CheckpointWriter taskWriter_;
     std::filesystem::path taskCheckpoint_;
+    std::filesystem::path settingsWorldFile_;
+    bool settingsPerWorld_ = false;
     bool dispatchingTask_ = false;
     uint64_t taskDiagnosticStart_ = 0;
     bool taskBuildStarted_ = false;

@@ -1515,6 +1515,24 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         try { animals.startMilking(species, count, radius, nameFilter); } catch (const std::exception& error) { throw CommandError(error.what()); }
         chat::info(std::format("Milking {} {}s{}", count, species, nameFilter.empty() ? std::string{} : std::format(" (named \"{}\")", nameFilter)));
     }});
+    manager.add({{"worldprofile"}, "worldprofile <on|off|status>", "Per-world settings profile: when on, this world's settings file overrides the global settings.txt on entry and receives later saves", [&bot](const Args& args) {
+        if (args.size() == 1 && args[0] == "status") {
+            chat::info(bot.worldProfileActive() ? std::format("Per-world profile active: {}", bot.worldProfilePath()) : "Per-world profile off (global settings.txt in use)");
+            return;
+        }
+        if (args.size() == 1 && args[0] == "on") {
+            if (!bot.player().valid()) throw CommandError("Enter a world first");
+            if (!bot.enableWorldProfile()) throw CommandError("Could not write the per-world settings file");
+            chat::info(std::format("Per-world profile enabled: {}", bot.worldProfilePath()));
+            return;
+        }
+        if (args.size() == 1 && args[0] == "off") {
+            bot.disableWorldProfile();
+            chat::info("Per-world profile off; global settings reloaded");
+            return;
+        }
+        throw CommandError("Usage: #worldprofile on|off|status");
+    }});
     manager.add({{"composter"}, "composter <location>|stop|status", "Turn inventory crops/seeds into bone meal at a registered composter (fill, harvest, top up, repeat until no compostables remain)", [&bot](const Args& args) {
         auto& process = bot.baritone().composter();
         if (args.size() == 1 && args[0] == "status") {

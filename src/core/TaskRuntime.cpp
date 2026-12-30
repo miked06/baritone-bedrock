@@ -5,6 +5,7 @@
 #include "baritone/Settings.h"
 #include "baritone/cache/WorldScanner.h"
 #include "core/Chat.h"
+#include "core/Paths.h"
 #include "platform/WorldTracker.h"
 
 baritone::WorldIdentity Bot::identity() const {
@@ -267,6 +268,20 @@ void Bot::prepareTasks() {
         tasks_ = std::move(restored);
         try { baritone_->storage().load(worldDataPath("storage")); }
         catch (const std::exception& error) { chat::error(std::string("Could not load storage locations: ") + error.what()); }
+        // Per-world settings profile: reset to defaults, apply the global
+        // file, then this world's override when one exists.
+        baritone::loadSettings((paths::dataDir() / "settings.txt").string(), true);
+        settingsPerWorld_ = false;
+        settingsWorldFile_.clear();
+        const auto worldSettings = worldDataPath("settings");
+        if (std::filesystem::exists(worldSettings)) {
+            const int loaded = baritone::loadSettings(worldSettings.string());
+            if (loaded >= 0) {
+                settingsPerWorld_ = true;
+                settingsWorldFile_ = worldSettings;
+                chat::info(std::format("Loaded per-world settings profile ({} settings)", loaded));
+            }
+        }
     }
 }
 void Bot::tickTasks() {

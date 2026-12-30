@@ -102,7 +102,27 @@ int Bot::loadSettings() {
 }
 
 void Bot::saveSettings() {
-    baritone::saveSettings((paths::dataDir() / "settings.txt").string());
+    if (settingsPerWorld_ && !settingsWorldFile_.empty())
+        baritone::saveSettings(settingsWorldFile_.string());
+    else
+        baritone::saveSettings((paths::dataDir() / "settings.txt").string());
+}
+
+bool Bot::enableWorldProfile() {
+    prepareTasks();
+    const auto file = worldDataPath("settings");
+    if (!baritone::saveSettings(file.string())) return false;
+    settingsWorldFile_ = file;
+    settingsPerWorld_ = true;
+    return true;
+}
+
+void Bot::disableWorldProfile() {
+    std::error_code ec;
+    if (!settingsWorldFile_.empty()) std::filesystem::remove(settingsWorldFile_, ec);
+    settingsPerWorld_ = false;
+    settingsWorldFile_.clear();
+    baritone::loadSettings((paths::dataDir() / "settings.txt").string(), true);
 }
 
 void Bot::cancelAll() {

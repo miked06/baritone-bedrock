@@ -79,7 +79,7 @@ native function relocated in the current game dump first (see
 | Command palette in the panel | Fuzzy search, history and argument hints in the control panel. | M |
 | Path preview on the panel map | See the planned route before walking. | M |
 | Richer persistent map | Relief/heights, entity and structure markers, waypoint editing, click-to-go (extends `#mapgoto`). | M/L |
-| Per-world/dimension profiles | Automatically load a settings profile based on the world or dimension. | S |
+| Per-world/dimension profiles | **Implemented (2026-12-30, build-verified; live world-switch test pending a game restart):** `#worldprofile on|off|status` creates a per-world settings file (in the world data dir) seeded from current settings; on entering a world the bot resets to defaults, applies the global settings.txt, then the per-world override when present, and later saves route to the active profile. | S |
 | Localization (i18n) | All bot messages are currently English; add French first. | S/M |
 | Macros & user aliases | Record and replay command sequences; user-defined command aliases. | S |
 | Flight diagnostic overlays | Swept elytra hitboxes and steering raycasts drawn in-world, like Java. | M |
