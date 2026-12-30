@@ -692,7 +692,7 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      if (length < 1 || length > 64) throw CommandError("Staircase length must be 1..64");
                      const std::string block = args.size() == 3 ? baritone::BlockFilter::normalize(args[2]) : "minecraft:dirt";
                      const auto feet = feetPos(player);
-                     const baritone::BlockPos size{dx != 0 ? length : 1, length + 2, dz != 0 ? length : 1};
+                     const baritone::BlockPos size{dx != 0 ? length : 1, length, dz != 0 ? length : 1};
                      const baritone::BlockPos origin{feet.x + (dx < 0 ? -length : 0), feet.y - 1, feet.z + (dz < 0 ? -length : 0)};
                      std::vector<baritone::CompositeSchematic::Part> parts;
                      for (int step = 0; step < length; ++step) {
@@ -700,8 +700,6 @@ void registerAll(CommandManager& manager, Bot& bot) {
                          const int alongZ = dz > 0 ? step + 1 : dz < 0 ? length - 1 - step : step + 1;
                          const baritone::BlockPos at{dx != 0 ? along : 0, step, dz != 0 ? alongZ : 0};
                          parts.push_back({at, std::make_shared<baritone::FillSchematic>(baritone::BlockPos{1, 1, 1}, baritone::DesiredBlock::block(block))});
-                         parts.push_back({{at.x, at.y + 1, at.z},
-                                          std::make_shared<baritone::FillSchematic>(baritone::BlockPos{1, 2, 1}, baritone::DesiredBlock::air())});
                      }
                      bot.baritone().builder().build("staircase", std::make_shared<baritone::CompositeSchematic>(size, std::move(parts)), origin);
                      chat::info(std::format("Staircase: {} steps {} from {},{}", length, args[0], feet.x, feet.z));
