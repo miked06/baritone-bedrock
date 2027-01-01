@@ -33,6 +33,9 @@ void ElytraProcess::start(BlockPos destination, bool knownY) {
     destination_ = destination;
     knownY_ = knownY;
     state_ = State::Takeoff;
+    refuelStops_ = 0;
+    refuelLocation_.clear();
+    refuelTimeoutTicks_ = 0;
     const Settings& s = Settings::get();
     allowTight_ = s.elytraAllowTightSpaces;
     allowAboveBuildLimit_ = s.elytraAllowAboveBuildLimit;
@@ -41,8 +44,8 @@ void ElytraProcess::start(BlockPos destination, bool knownY) {
 
 void ElytraProcess::resetState() {
     if (!destination_) return;
-    BlockPos destination = *destination_;
-    bool knownY = knownY_;
+    const BlockPos destination = flightDestination_.value_or(*destination_);
+    const bool knownY = flightDestination_ ? flightKnownY_ : knownY_;
     bool flying = state_ != State::Takeoff;
     start(destination, knownY);
     if (flying) toldToJump_ = true;  // already in the air: no take off message
@@ -106,6 +109,9 @@ void ElytraProcess::onLostControl() {
     emergency_ = false;
     flyStartTick_ = 0;
     failedTakeoffs_ = 0;
+    refuelLocation_.clear();
+    flightDestination_.reset();
+    refuelTimeoutTicks_ = 0;
     lastPos_.reset();
     simulation_.clear();
     raytraces_.clear();
@@ -324,6 +330,44 @@ int ElytraProcess::fireworkCount() { return baritone_.player().countItem(kFirewo
 
 // Java shouldLandForSafety: the worn elytra is almost broken (elytraMinimumDurability) or
 // there are elytraMinFireworksBeforeLanding fireworks or less.
+std::optional<std::pair<std::string, BlockPos>> ElytraProcess::nearestFireworkStorage() {
+    const Vec3d here = baritone_.player().position();
+    std::optional<std::pair<std::string, BlockPos>> best;
+    double bestSq = 0;
+    for (const auto& [name, spot] : baritone_.storage().locations()) {
+        const auto observed = baritone_.storage().observations().find(name);
+        if (observed == baritone_.storage().observations().end()) continue;
+        const auto fireworks = observed->second.items.find(kFirework);
+        if (fireworks == observed->second.items.end() || fireworks->second <= 0) continue;
+        const double distSq = (Vec3d::center(spot) - here).lengthSq();
+        if (!best || distSq < bestSq) {
+            best = std::pair{name, spot};
+            bestSq = distSq;
+        }
+    }
+    return best;
+}
+
+void ElytraProcess::beginRefuel(const std::string& location) {
+    const auto found = baritone_.storage().locations().find(location);
+    if (found == baritone_.storage().locations().end()) return;
+    refuelLocation_ = location;
+    refuelGoal_ = found->second;
+    flightDestination_ = destination_;
+    flightKnownY_ = knownY_;
+    // Land on top of the chest block, then let StorageProcess put us back.
+    destination_ = BlockPos{found->second.x, found->second.y + 1, found->second.z};
+    knownY_ = true;
+    emergency_ = true;
+    state_ = State::RefuelLand;
+    path_.clear();
+    ++refuelStops_;
+    refuelTimeoutTicks_ = 0;
+    baritone_.logDirect(std::format("Elytra: refuel stop {}/{} at '{}' ({} fireworks left)", refuelStops_,
+                                    Settings::get().elytraRefuelMaxStops, refuelLocation_, fireworkCount()),
+                        false);
+}
+
 bool ElytraProcess::shouldLandForSafety() {
     PlayerContext& p = baritone_.player();
     const Settings& s = Settings::get();
@@ -466,6 +510,51 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
     PathingCommand pause{nullptr, PathingCommandType::RequestPause};
 
     if (!gliding) {
+        if (state_ == State::RefuelFetch || state_ == State::RefuelReturn) {
+            // On the ground at the refuel stop: withdraw fireworks, then go back up.
+            if (baritone_.storage().isActive()) {
+                if (++refuelTimeoutTicks_ > 20 * 60) {
+                    baritone_.storage().onLostControl();
+                    baritone_.logDirect("Elytra: refuel at storage timed out; continuing on foot", true);
+                    state_ = State::Takeoff;
+                    emergency_ = false;
+                    if (flightDestination_) {
+                        destination_ = flightDestination_;
+                        knownY_ = flightKnownY_;
+                    }
+                    flightDestination_.reset();
+                    return pause;
+                }
+                return PathingCommand{nullptr, PathingCommandType::RequestPause};
+            }
+            if (state_ == State::RefuelFetch) {
+                if (!baritone_.storage().succeeded()) {
+                    baritone_.logDirect(std::format("Elytra: refuel failed at '{}': {}; continuing on foot", refuelLocation_, baritone_.storage().failure()), true);
+                    state_ = State::Takeoff;
+                    emergency_ = false;
+                    if (flightDestination_) {
+                        destination_ = flightDestination_;
+                        knownY_ = flightKnownY_;
+                    }
+                    flightDestination_.reset();
+                    return pause;
+                }
+                baritone_.logDirect(std::format("Elytra: refuel complete at '{}' ({} fireworks)", refuelLocation_, fireworkCount()), false);
+                state_ = State::RefuelReturn;
+            }
+            // back in the air toward the original goal
+            if (flightDestination_) {
+                destination_ = flightDestination_;
+                knownY_ = flightKnownY_;
+                flightDestination_.reset();
+            }
+            emergency_ = false;
+            refuelLocation_.clear();
+            state_ = State::Takeoff;
+            toldToJump_ = true;
+            path_.clear();
+            return PathingCommand{nullptr, PathingCommandType::Defer};
+        }
         if (state_ != State::Takeoff) {
             if ((p.onGround() || p.isInWater()) && toDestination > kLandingDistance * 2) {
                 // came down far from the destination: wait for the next take off
@@ -482,6 +571,26 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
                 return PathingCommand{nullptr, PathingCommandType::Defer};
             }
             if (p.onGround() || p.isInWater()) {
+                if (state_ == State::RefuelLand) {
+                    // Landed at the refuel chest: withdraw fireworks, then resume the flight.
+                    state_ = State::RefuelFetch;
+                    refuelTimeoutTicks_ = 0;
+                    try {
+                        baritone_.storage().start(refuelLocation_, kFirework, std::max(1, s.elytraRefuelAmount), true, false);
+                    } catch (const std::exception& error) {
+                        baritone_.logDirect(std::format("Elytra: could not start the refuel withdraw: {}", error.what()), true);
+                        state_ = State::Takeoff;
+                        emergency_ = false;
+                        if (flightDestination_) {
+                            destination_ = flightDestination_;
+                            knownY_ = flightKnownY_;
+                            flightDestination_.reset();
+                        }
+                        return pause;
+                    }
+                    baritone_.logDirect(std::format("Elytra: withdrawing {} fireworks from '{}'", s.elytraRefuelAmount, refuelLocation_), false);
+                    return PathingCommand{nullptr, PathingCommandType::RequestPause};
+                }
                 // landed: walk the rest of the way
                 GoalPtr goal = knownY_ ? GoalPtr(std::make_shared<GoalBlock>(*destination_))
                                        : GoalPtr(std::make_shared<GoalXZ>(destination_->x, destination_->z));
@@ -553,7 +662,20 @@ std::optional<PathingCommand> ElytraProcess::onTick(bool, bool) {
     if (state_ == State::Flying && toDestination < kLandingDistance) state_ = State::Landing;
     trySwapElytra();
     if (state_ == State::Flying && !emergency_ && shouldLandForSafety()) {
-        if (s.elytraAllowEmergencyLand) {
+        if (s.elytraRefuelAtStorage && refuelStops_ < s.elytraRefuelMaxStops && fireworkCount() <= s.elytraMinFireworksBeforeLanding) {
+            if (auto storage = nearestFireworkStorage()) {
+                beginRefuel(storage->first);
+            } else if (s.elytraAllowEmergencyLand) {
+                baritone_.logDirect("Elytra: no registered storage with observed fireworks for a refuel stop; emergency landing", true);
+                emergency_ = true;
+                double flat = std::max(1e-3, std::hypot(vel.x, vel.z));
+                Vec3d ahead{pos.x + vel.x / flat * 50, pos.y, pos.z + vel.z / flat * 50};
+                auto spot = findSafeLandingSpot(ahead, static_cast<int>(pos.y));
+                destination_ = spot.value_or(BlockPos{static_cast<int>(ahead.x), 0, static_cast<int>(ahead.z)});
+                knownY_ = spot.has_value();
+                path_.clear();
+            }
+        } else if (s.elytraAllowEmergencyLand) {
             baritone_.logDirect(std::format("Elytra: emergency landing - elytra nearly broken or fireworks nearly depleted ({})", fireworks), true);
             // Java: a safe landing spot (solid ground, no water) a bit ahead, reached with the
             // normal approach and landing spiral rather than a dive

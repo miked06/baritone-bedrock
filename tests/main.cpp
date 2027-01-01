@@ -1062,6 +1062,22 @@ TEST(ladder_climb) {
     CHECK_MSG(r.type == PathResultType::SuccessToGoal, describe(r));
 }
 
+TEST(ladder_descent) {
+    SettingsGuard guard;
+    Settings::get().allowBreak = false;
+    const Blocks& b = Blocks::get();
+    TestWorld w;
+    w.floor(0, b.stone);
+    w.fill(-20, 1, 2, 20, 10, 2, b.stone);  // wall at z=2
+    w.fill(-20, 10, -20, 20, 10, 20, b.stone);  // roof at y=10, hole above the ladder
+    w.set(0, 10, 0, kAir);
+    w.set(0, 10, 1, kAir);
+    w.fill(0, 1, 1, 0, 9, 1, b.ladder);  // ladder against the wall
+    w.set(0, 10, 1, b.ladder);
+    auto r = findPath(w, {0, 11, -2}, std::make_shared<GoalBlock>(0, 1, -3));
+    CHECK_MSG(r.type == PathResultType::SuccessToGoal, describe(r));
+}
+
 TEST(segment_when_goal_unloaded) {
     const Blocks& b = Blocks::get();
     TestWorld w(2);  // chunks -2..1 -> x in -32..31

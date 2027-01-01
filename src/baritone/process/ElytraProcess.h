@@ -51,7 +51,7 @@ public:
     }
 
 private:
-    enum class State { Takeoff, Flying, Landing };
+    enum class State { Takeoff, Flying, Landing, RefuelLand, RefuelFetch, RefuelReturn };
     void requestPath(const BlockPos& from);
     void pollPath();
     BlockPos landingPoint();
@@ -64,6 +64,10 @@ private:
     Rotation landingLook(const Vec3d& pos, const Vec3d& vel, const BlockPos& landing, bool& collisionFree);
     bool useFirework();
     bool shouldLandForSafety();
+    // Elytra refuel (<elytraRefuelAtStorage>): nearest registered storage
+    // location whose last observation holds fireworks, or empty if none.
+    std::optional<std::pair<std::string, BlockPos>> nearestFireworkStorage();
+    void beginRefuel(const std::string& location);
     void trySwapElytra();
     int fireworkCount();
     void finish(const char* message, bool error);
@@ -102,6 +106,13 @@ private:
     bool emergency_ = false;  // landing for safety, once
     int flyStartTick_ = 0;     // tick gliding started
     int failedTakeoffs_ = 0;   // back on the ground right after taking off
+    // refuel state: stops used this flight + the storage stop in progress
+    int refuelStops_ = 0;
+    std::string refuelLocation_;
+    BlockPos refuelGoal_{};
+    std::optional<BlockPos> flightDestination_;
+    bool flightKnownY_ = false;
+    int refuelTimeoutTicks_ = 0;
 };
 
 }  // namespace baritone
