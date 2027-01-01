@@ -1578,7 +1578,7 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         }
         throw CommandError("Usage: #survival on|off; #survival home x y z; #survival threshold food health");
     }});
-    manager.add({{"task", "queue"}, "task <add|list|resume|pause|retry|clear|configure>", "Persistent world-specific task workflows with conditions and recovery", [&bot](const Args& args) {
+    manager.add({{"task", "queue"}, "task <add|list|resume|pause|retry|clear|configure|remove index>", "Persistent world-specific task workflows with conditions and recovery", [&bot](const Args& args) {
         bot.prepareTasks();
         auto& queue = bot.tasks();
         if (args.empty() || (args.size() == 1 && (args[0] == "list" || args[0] == "status"))) {
@@ -1588,6 +1588,12 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
                 chat::info(std::format("{}: {} [{}], attempt {}, {} ticks. {}", i, task.kind, baritone::taskStatusName(task.status), task.attempts, task.elapsedTicks, task.reason));
             }
             return;
+        }
+        if (args.size() == 2 && args[0] == "remove") {
+            const int index = parseInt(args[1], "index");
+            if (index < 0) throw CommandError("Task index must be non-negative");
+            queue.removeAt(static_cast<std::size_t>(index)); bot.saveTasks();
+            chat::info(std::format("Task {} removed; {} entries remain", index, queue.tasks().size())); return;
         }
         if (args.size() == 1 && args[0] == "resume") { bot.resumeTasks(); chat::info("Task workflow resumed"); return; }
         if (args.size() == 1 && args[0] == "pause") { bot.cancelAll(); chat::info("Task workflow paused and checkpointed"); return; }
@@ -1649,7 +1655,7 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             queue.bind(bot.identity()); queue.add(std::move(task)); bot.saveTasks();
             chat::info("Task added and checkpointed; #task resume starts the workflow"); return;
         }
-        throw CommandError("Usage: #task add|list|resume|pause|retry|clear|configure");
+        throw CommandError("Usage: #task add|list|resume|pause|retry|clear|configure|remove");
     }});
     manager.add({{"why"}, "why", "Show recent task status and concrete failure reasons", [&bot](const Args& args) {
         if (!args.empty()) throw CommandError("Usage: #why");

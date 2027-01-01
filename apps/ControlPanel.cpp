@@ -59,7 +59,8 @@ enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Re
     FeatEatBelowEdit, FeatClutchMinEdit, FeatPickupDelayEdit,
     GatherListView, GatherStart, GatherRemaining, GatherStop, GatherCraftApply, GatherRefresh,
     GatherChestsEdit, GatherCraftTableEdit, GatherCraftFurnaceEdit,
-    FeatToggleEntities, FeatToggleStructure };
+    FeatToggleEntities, FeatToggleStructure,
+    QueueList, QueueRemove, QueueConfigure, QueueRefresh, QueueAdd };
 std::string panelMessage;
 std::wstring wide(const std::string& text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -151,6 +152,23 @@ void action(int id) {
         case Rotate0: send("#schematic rotate 0"); break; case Rotate90: send("#schematic rotate 90"); break; case Rotate180: send("#schematic rotate 180"); break; case Rotate270: send("#schematic rotate 270"); break;
         case MirrorX: send("#schematic mirror x"); break; case MirrorNone: send("#schematic mirror none"); break;
         case AddGoal: send("#task add goto " + coordinates()); break; case AddMine: send("#task add mine " + utf8(value(countBox)) + " " + quoted(itemBox)); break; case AddBuild: send("#task add build " + quoted(fileBox) + " " + coordinates()); break; case AddWait: send("#task add wait " + utf8(value(waitBox))); break;
+        case QueueAdd: {
+            std::string kind = utf8(value(queueKindEdit));
+            if (kind == "goto") send("#task add goto " + coordinates());
+            else if (kind == "mine") send("#task add mine " + utf8(value(countBox)) + " " + quoted(itemBox));
+            else if (kind == "build") send("#task add build " + quoted(fileBox) + " " + coordinates());
+            else if (kind == "wait") send("#task add wait " + utf8(value(waitBox)));
+            else if (kind == "produce" || kind == "harvest" || kind == "gather" || kind == "smelt") {
+                std::string command = "#task add " + kind + " " + utf8(value(queueArgsEdit));
+                if (!utf8(value(itemBox)).empty()) command += " " + utf8(value(itemBox));
+                send(command);
+            } else if (!kind.empty()) send("#task add " + kind + " " + utf8(value(queueArgsEdit)));
+            else { panelMessage = "Enter a task kind first (goto, mine, wait, build, produce, harvest, gather, smelt, fish, farm, collect...)"; InvalidateRect(window, nullptr, FALSE); }
+            break;
+        }
+        case QueueRemove: if (queueSelected >= 0) send("#task remove " + std::to_string(queueSelected)); else { panelMessage = "Select a pending task first"; InvalidateRect(window, nullptr, FALSE); } break;
+        case QueueConfigure: if (queueSelected >= 0) send("#task configure " + std::to_string(queueSelected) + " " + utf8(value(queueTimeoutEdit)) + " " + utf8(value(queueRetriesEdit))); else { panelMessage = "Select a pending task first"; InvalidateRect(window, nullptr, FALSE); } break;
+        case QueueRefresh: lastQueueSnapshot.clear(); populateQueueList(); break;
         case TaskRun: send("#task resume"); break; case TaskPause: send("#task pause"); break; case TaskList: send("#task list"); break; case Why: send("#why"); break;
         case BuildNow: send("#build " + quoted(fileBox) + " " + coordinates()); break;
         case DirPlusX: send("#goto ~10 ~ ~"); break; case DirMinusX: send("#goto ~-10 ~ ~"); break;
@@ -238,7 +256,7 @@ void refresh() {
         constexpr std::array visibleFields{"connection", "version", "world", "dimension", "position",
             "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production",
             "manual_auto_tool", "manual_auto_tool_switch_back", "auto_eat", "auto_water_clutch", "water_clutch_pickup",
-            "render_entities", "structure_finder", "afk",
+            "render_entities", "structure_finder", "afk", "task_text", "task_queue",
             "gather_status", "gather_materials"};
         const bool changed = std::any_of(visibleFields.begin(), visibleFields.end(), [&](const char* key) {
             return fields[key] != field(key);
@@ -247,6 +265,7 @@ void refresh() {
         if (changed) {
             syncFeatureButtons();
             if (selectedPage == GatherPage) populateGatherList();
+            if (selectedPage == WorkflowsPage) populateQueueList();
             InvalidateRect(window, nullptr, FALSE);
         }
     }
@@ -280,6 +299,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
     if (message == WM_NOTIFY) {
         auto* header = reinterpret_cast<NMHDR*>(lparam);
         if (header->hwndFrom == gatherListView) handleGatherNotification(header);
+        if (header->hwndFrom == queueListView && header->code == LVN_ITEMCHANGED) handleQueueSelection(header);
         return 0;
     }
     if (auto result = themeMessage(message, wparam, lparam)) return *result;

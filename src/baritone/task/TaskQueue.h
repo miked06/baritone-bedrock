@@ -25,6 +25,10 @@ public:
     using Start = std::function<TaskOutcome(const Task&)>;
     using Poll = std::function<TaskOutcome(const Task&)>;
     void add(Task task);
+    // Removes one pending task. Refuses while running so a live process is
+    // never orphaned; removing a succeeded entry before the cursor shifts
+    // the cursor back to keep the same current task.
+    void removeAt(std::size_t index);
     void bind(WorldIdentity identity);
     void resume(const WorldIdentity& identity);
     void pause();

@@ -626,6 +626,29 @@ void Bot::onTick(void* level) {
             for (const auto& argument : current.arguments) text += " " + argument;
             status += "task_text=" + text + "\n";
         }
+        // Full queue snapshot for the panel editor: one pipe-safe line per
+        // task ("index|status|kind|args...|attempts|reason"), fields escaped
+        // so quoted paths survive the status framing.
+        if (!tasks_.tasks().empty()) {
+            auto escape = [](const std::string& value) {
+                std::string out;
+                for (char c : value) {
+                    if (c == '\\' || c == '|' || c == ';') out.push_back('\\');
+                    if (c != '\n' && c != '\r') out.push_back(c);
+                }
+                return out;
+            };
+            status += "task_queue=";
+            for (std::size_t i = 0; i < tasks_.tasks().size(); ++i) {
+                const auto& task = tasks_.tasks()[i];
+                if (i) status += ';';
+                status += std::to_string(i) + "|" + baritone::taskStatusName(task.status) + "|" + escape(task.kind);
+                for (const auto& argument : task.arguments) status += "|" + escape(argument);
+                status += "|attempts=" + std::to_string(task.attempts) + "|retries=" + std::to_string(task.retryLimit) +
+                          "|timeout=" + std::to_string(task.timeoutTicks / 20) + "|reason=" + escape(task.reason);
+            }
+            status += "\n";
+        }
         if (schematics_.loaded()) status += std::format("schematic={}\norigin={}\n", schematics_.name(), schematics_.origin());
         if(assistEnabled_)status+="build_assistance="+(assistHint_?std::format("{} at {}: {}",assistHint_->item,assistHint_->position,assistHint_->guidance):std::string("No supported missing block nearby"))+"\n";
         if (!workflowFile_.empty()) { auto path = workflowFile_.u8string(); status += "workflow_file=" + std::string(path.begin(), path.end()) + "\n"; }

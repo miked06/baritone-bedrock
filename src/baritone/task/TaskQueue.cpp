@@ -25,6 +25,15 @@ std::string taskStatusName(TaskStatus status) {
     }
     return "invalid";
 }
+void TaskQueue::removeAt(std::size_t index) {
+    if (running_) throw std::invalid_argument("Pause the task workflow before editing the queue");
+    if (index >= tasks_.size()) throw std::invalid_argument("Task index out of range");
+    if (tasks_[index].status != TaskStatus::Pending) throw std::invalid_argument("Only a pending task can be removed");
+    tasks_.erase(tasks_.begin() + static_cast<std::ptrdiff_t>(index));
+    if (index < cursor_) --cursor_;
+    // Removing the current pending task while paused leaves the next task at
+    // the same cursor (or completes the queue when it was the last one).
+}
 void TaskQueue::bind(WorldIdentity identity) {
     if (!tasks_.empty() && !(identity_ == identity)) throw std::invalid_argument("This queue belongs to another world/dimension");
     identity_ = std::move(identity);

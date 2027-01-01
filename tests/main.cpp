@@ -2688,6 +2688,31 @@ TEST(task_queue_bounds_retries_and_blocks_following_actions_on_failure) {
     CHECK(rejected);
 }
 
+TEST(task_queue_remove_pending_shifts_cursor_but_protects_running_and_started_tasks) {
+    TaskQueue queue; WorldIdentity world{"world", 0}; queue.bind(world);
+    queue.add({"wait", {"1"}}); queue.add({"goto", {"1", "2", "3"}}); queue.add({"verify", {}});
+    queue.resume(world);
+    bool rejected = false;
+    try { queue.removeAt(1); } catch (const std::exception&) { rejected = true; }
+    CHECK(rejected && queue.tasks().size() == 3);
+    queue.pause();
+    auto succeed = [](const Task&) { return TaskOutcome{TaskStatus::Succeeded, {}}; };
+    queue.resume(world);
+    queue.tick(world, succeed, {});
+    CHECK(queue.currentIndex() == 1 && queue.tasks()[0].status == TaskStatus::Succeeded);
+    queue.pause();
+    rejected = false;
+    try { queue.removeAt(0); } catch (const std::exception&) { rejected = true; }
+    CHECK(rejected && queue.tasks().size() == 3);
+    queue.removeAt(2);
+    CHECK(queue.currentIndex() == 1 && queue.tasks().size() == 2 && queue.tasks()[1].kind == "goto");
+    queue.removeAt(1);
+    CHECK(queue.currentIndex() == 1 && queue.tasks().size() == 1 && queue.complete());
+    rejected = false;
+    try { queue.removeAt(9); } catch (const std::exception&) { rejected = true; }
+    CHECK(rejected && queue.tasks().size() == 1);
+}
+
 TEST(task_checkpoint_writer_coalesces_and_preserves_final_snapshot) {
     TempDir dir; CheckpointWriter writer; auto file = dir.path / "tasks.txt";
     writer.submit(file, "first"); writer.submit(file, "second"); writer.submit(file, "latest"); writer.wait();

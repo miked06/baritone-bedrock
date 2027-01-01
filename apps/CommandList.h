@@ -139,7 +139,7 @@ inline constexpr std::array<PanelCommand, 152> panelCommands{{
     {"surface", "surface", "Go up to the surface"},
     {"survival", "survival <on|off|home x y z|threshold food health>", "Eat safe food, retreat from nearby hostiles and return home for supplies"},
     {"swap", "swap <slot> <slot> [local|server]", "Dev: swap inventory slots (0-8 hotbar, 9-35 main inventory); local/server: one side only"},
-    {"task", "task <add|list|resume|pause|retry|clear|configure>", "Persistent world-specific task workflows with conditions and recovery"},
+    {"task", "task <add|list|resume|pause|retry|clear|configure|remove index>", "Persistent world-specific task workflows with conditions and recovery"},
     {"technical", "technical", "Audit schematic components and states requiring manual construction checks"},
     {"terrain", "terrain dump [radius] [below] [above] [x y z]", "Dev: write the blocks around you, as the pathfinder sees them, for offline replay"},
     {"testdiscard", "testdiscard slot expectedItem expectedCount", "Dev: discard an exact Creative test stack through the normal inventory action"},

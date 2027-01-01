@@ -23,6 +23,8 @@ HWND featToolBtn = nullptr, featSwitchBackBtn = nullptr, featEatBtn = nullptr, f
      featPickupBtn = nullptr, autoUpdateBtn = nullptr, featEntitiesBtn = nullptr, featStructureBtn = nullptr;
 HWND featEatBelowEdit = nullptr, featClutchMinEdit = nullptr, featPickupDelayEdit = nullptr;
 HWND gatherListView = nullptr, gatherChestsEdit = nullptr, gatherCraftTableEdit = nullptr, gatherCraftFurnaceEdit = nullptr;
+HWND queueListView = nullptr, queueKindEdit = nullptr, queueArgsEdit = nullptr, queueTimeoutEdit = nullptr, queueRetriesEdit = nullptr;
+int queueSelected = -1;
 HWND settingsAutoUpdateBtn = nullptr;
 HICON panelLogoIcon = nullptr;
 bool logRefreshPending = true;
@@ -32,6 +34,9 @@ std::string lastLog;
 void rebuildCommandList();
 void initGatherListView();
 void populateGatherList();
+void initQueueListView();
+void populateQueueList();
+void handleQueueSelection(NMHDR* header);
 
 std::string field(std::string_view name) {
     const auto it = latestFields.find(std::string(name));
@@ -64,6 +69,10 @@ void switchPage(int page) {
     if (page == GatherPage) {
         initGatherListView();
         populateGatherList();
+    }
+    if (page == WorkflowsPage) {
+        initQueueListView();
+        populateQueueList();
     }
     logRefreshPending = page == ConsolePage;
     InvalidateRect(window, nullptr, FALSE);
@@ -174,14 +183,23 @@ void createControls() {
     panelButton(schematics, L"Export 3D view", 873, 400, 183, TexturedPreview);
     panelButton(schematics, L"Technical audit", 685, 444, 371, TechnicalAudit);
 
-    // Automation page.
-    panelButton(workflows, L"Run queue", 258, 264, 180, TaskRun);
-    panelButton(workflows, L"Pause queue", 448, 264, 180, TaskPause);
-    panelButton(workflows, L"List tasks", 638, 264, 180, TaskList);
-    panelButton(workflows, L"Explain failure", 828, 264, 228, Why);
-    waitBox = panelEdit(workflows, L"64", 258, 332, 180, L"Seconds");
-    panelButton(workflows, L"Queue wait", 448, 332, 180, AddWait);
-    panelButton(workflows, L"Open workflow editor", 638, 332, 418, WorkflowEditor);
+    // Automation page: production queue editor (list + kind escapes + configure).
+    queueListView = control(L"SysListView32", L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP | WS_VSCROLL, 258, 264, 798, 128, QueueList);
+    pageControls.push_back({queueListView, workflows});
+    queueKindEdit = panelEdit(workflows, L"", 258, 400, 140, L"Kind: goto/mine/…");
+    queueArgsEdit = panelEdit(workflows, L"", 406, 400, 332, L"Extra args (station, targets, …)");
+    panelButton(workflows, L"Add task", 746, 400, 110, QueueAdd, 34);
+    queueTimeoutEdit = panelEdit(workflows, L"600", 258, 442, 140, L"Timeout (s)");
+    queueRetriesEdit = panelEdit(workflows, L"0", 406, 442, 110, L"Retries");
+    panelButton(workflows, L"Configure", 524, 442, 110, QueueConfigure, 34);
+    panelButton(workflows, L"Remove selected", 642, 442, 150, QueueRemove, 34);
+    panelButton(workflows, L"Refresh", 800, 442, 100, QueueRefresh, 34);
+    panelButton(workflows, L"Run queue", 258, 484, 180, TaskRun);
+    panelButton(workflows, L"Pause queue", 448, 484, 180, TaskPause);
+    panelButton(workflows, L"Explain failure", 638, 484, 180, Why);
+    waitBox = panelEdit(workflows, L"64", 258, 526, 180, L"Seconds");
+    panelButton(workflows, L"Queue wait", 448, 526, 180, AddWait);
+    panelButton(workflows, L"Open workflow editor", 638, 526, 418, WorkflowEditor);
 
     // Settings page.
     breakToggleBtn = panelButton(settingsPage, L"Breaking  ON", 449, 252, 180, ToggleBreak, 36);
@@ -366,18 +384,14 @@ void paintPanel(HWND hwnd) {
         drawText(dc, wide(loaded), rect(390, 542, 660, 24), boldFont, foreground);
     }
     if (selectedPage == WorkflowsPage) {
-        card(contentX, 196, contentWidth, 240);
-        heading(L"TASK QUEUE", 258, 212, 500);
-        label(L"Queue goto, mining and build jobs from the other pages, then run them here in order.", 258, 238, 798);
-        label(L"WAIT (SECONDS)", 258, 310, 200);
-        label(L"Tip: a failed step stops the queue — use “Explain failure” to see why.", 258, 386, 798);
-        card(contentX, 452, contentWidth, 114);
-        heading(L"CURRENT ACTIVITY", 258, 466, 500);
-        const auto task = field("activity");
-        drawText(dc, task.empty() ? L"No active session" : wide(task), rect(258, 492, 798, 27), valueFont, foreground);
-        auto latestText = field("latest");
-        if (latestText.empty()) latestText = online ? "Waiting for a command" : connection;
-        label(wide(latestText), 258, 526, 798);
+        card(contentX, 196, contentWidth, 364);
+        heading(L"PRODUCTION QUEUE", 258, 212, 500);
+        label(L"Select a pending task to configure or remove it. Kind shortcuts reuse the Dashboard fields (coordinates, item, count, file).", 258, 238, 798);
+        label(L"KIND / EXTRA ARGS", 258, 382, 400);
+        label(L"TIMEOUT (S) / RETRIES", 258, 424, 400);
+        const auto task = field("task_text");
+        if (!task.empty()) drawText(dc, wide(std::string("Current: ") + task), rect(258, 562, 798, 18), smallFont, foreground);
+        drawText(dc, L"Tip: run the queue, then watch the current task below. A failed step stops it — use “Explain failure”.", rect(258, 582, 798, 18), smallFont, muted);
     }
     if (selectedPage == SettingsPage) {
         card(contentX, 196, halfWidth, 316);

@@ -576,6 +576,115 @@ void toggleSetting(HWND buttonControl, const char* setting, const std::string& c
     send(std::string("#set ") + setting + (current == "true" ? " false" : " true"));
 }
 
+// ----------------------------------------------------------------- Queue editor
+
+std::string lastQueueSnapshot;
+std::vector<std::tuple<int, std::string, std::string, std::string, std::string>> queueRows;
+
+std::string queueUnescape(const std::string& value) {
+    std::string out;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '\\' && i + 1 < value.size()) out.push_back(value[++i]);
+        else out.push_back(value[i]);
+    }
+    return out;
+}
+
+std::vector<std::string> queueSplit(const std::string& text, char separator) {
+    std::vector<std::string> parts;
+    std::string current;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\' && i + 1 < text.size()) { current += text[i]; current += text[i + 1]; ++i; continue; }
+        if (text[i] == separator) { parts.push_back(current); current.clear(); continue; }
+        current += text[i];
+    }
+    parts.push_back(current);
+    return parts;
+}
+
+void initQueueListView() {
+    if (!queueListView) return;
+    static bool initialized = false;
+    if (initialized) return;
+    initialized = true;
+    ListView_SetExtendedListViewStyle(queueListView, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+    const auto column = [&](int index, const wchar_t* title, int width) {
+        LVCOLUMNW info{};
+        info.mask = LVCF_TEXT | LVCF_WIDTH;
+        info.pszText = const_cast<wchar_t*>(title);
+        info.cx = px(width);
+        ListView_InsertColumn(queueListView, index, &info);
+    };
+    column(0, L"#", 34);
+    column(1, L"Status", 86);
+    column(2, L"Task", 384);
+    column(3, L"Attempts", 118);
+    column(4, L"Detail", 176);
+}
+
+void populateQueueList() {
+    if (!queueListView) return;
+    const std::string snapshot = field("task_queue");
+    if (snapshot == lastQueueSnapshot && !queueRows.empty()) return;
+    lastQueueSnapshot = snapshot;
+    queueRows.clear();
+    queueSelected = -1;
+    ListView_DeleteAllItems(queueListView);
+    if (snapshot.empty()) return;
+    int row = 0;
+    for (const auto& entry : queueSplit(snapshot, ';')) {
+        if (entry.empty()) continue;
+        const auto parts = queueSplit(entry, '|');
+        if (parts.size() < 3) continue;
+        const int index = std::atoi(parts[0].c_str());
+        const std::string& status = parts[1];
+        const std::string kind = queueUnescape(parts[2]);
+        std::string args;
+        std::string attempts, detail;
+        for (std::size_t i = 3; i < parts.size(); ++i) {
+            const std::string part = queueUnescape(parts[i]);
+            if (part.starts_with("attempts=") || part.starts_with("retries=") || part.starts_with("timeout=")) {
+                if (!attempts.empty()) attempts += " ";
+                attempts += part;
+            } else if (part.starts_with("reason=")) {
+                detail = part.substr(7);
+            } else {
+                if (!args.empty()) args += " ";
+                args += part;
+            }
+        }
+        const std::string text = kind + (args.empty() ? "" : " " + args);
+        LVITEMW item{};
+        item.mask = LVIF_TEXT;
+        item.iItem = row;
+        const std::wstring indexText = std::to_wstring(index);
+        item.pszText = const_cast<wchar_t*>(indexText.c_str());
+        ListView_InsertItem(queueListView, &item);
+        ListView_SetItemText(queueListView, row, 1, const_cast<wchar_t*>(wide(status).c_str()));
+        ListView_SetItemText(queueListView, row, 2, const_cast<wchar_t*>(wide(text).c_str()));
+        ListView_SetItemText(queueListView, row, 3, const_cast<wchar_t*>(wide(attempts).c_str()));
+        ListView_SetItemText(queueListView, row, 4, const_cast<wchar_t*>(wide(detail).c_str()));
+        queueRows.push_back({index, status, kind, args, detail});
+        ++row;
+    }
+    if (!queueRows.empty()) {
+        ListView_SetItemState(queueListView, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        queueSelected = std::get<0>(queueRows[0]);
+    }
+}
+
+void handleQueueSelection(NMHDR* header) {
+    auto* change = reinterpret_cast<NMLISTVIEW*>(header);
+    if (!(change->uChanged & LVIF_STATE) || !(change->uNewState & LVIS_SELECTED)) return;
+    const int row = change->iItem;
+    if (row < 0 || static_cast<std::size_t>(row) >= queueRows.size()) return;
+    queueSelected = std::get<0>(queueRows[static_cast<std::size_t>(row)]);
+    const std::string& kind = std::get<2>(queueRows[static_cast<std::size_t>(row)]);
+    const std::string& args = std::get<3>(queueRows[static_cast<std::size_t>(row)]);
+    if (queueKindEdit) SetWindowTextW(queueKindEdit, wide(kind).c_str());
+    if (queueArgsEdit) SetWindowTextW(queueArgsEdit, wide(args).c_str());
+}
+
 // ----------------------------------------------------------------- Gather page
 
 std::string lastGatherStatus;
