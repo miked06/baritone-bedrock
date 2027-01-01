@@ -259,7 +259,15 @@ void Bot::prepareTasks() {
                 if (!input) throw std::runtime_error("Cannot read task checkpoint");
                 restored = TaskQueue::decode(std::string(std::istreambuf_iterator<char>(input), {}));
                 if (!(restored.identity() == identity())) throw std::invalid_argument("Checkpoint world/dimension mismatch");
-                if (!restored.complete()) chat::info("Recovered task queue, paused. Inspect #task list, then use #task resume");
+                if (!restored.complete()) {
+                    chat::info("Recovered task queue, paused. Inspect #task list, then use #task resume");
+                    const auto& current = restored.tasks().at(restored.currentIndex());
+                    if (Settings::get().autoResumeTasks &&
+                        current.status != TaskStatus::Blocked && current.status != TaskStatus::Failed) {
+                        autoResumeAtTick_ = ticks_ + 100;  // 5 s: let the world/player settle first
+                        chat::info("autoResumeTasks is on: the recovered queue will resume shortly");
+                    }
+                }
             }
         } catch (const std::exception& error) {
             chat::error(std::string("Could not recover tasks: ") + error.what());
@@ -287,6 +295,20 @@ void Bot::prepareTasks() {
 void Bot::tickTasks() {
     using namespace baritone;
     prepareTasks();
+    if (autoResumeAtTick_ && ticks_ >= autoResumeAtTick_) {
+        autoResumeAtTick_ = 0;
+        if (!tasks_.running() && !tasks_.complete()) {
+            const auto& current = tasks_.tasks().at(tasks_.currentIndex());
+            if (current.status != TaskStatus::Blocked && current.status != TaskStatus::Failed) {
+                try {
+                    resumeTasks();
+                    chat::info("Auto-resumed recovered task queue after reconnect");
+                } catch (const std::exception& error) {
+                    chat::error(std::string("Could not auto-resume the task queue: ") + error.what());
+                }
+            }
+        }
+    }
     if (workflow_.running()) { tickWorkflow(); return; }
     if (!tasks_.running() || baritone_->pauser().paused()) return;
     if (baritone_->workshop().isActive() || baritone_->shulker().isActive()) return;

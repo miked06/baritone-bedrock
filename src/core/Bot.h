@@ -396,6 +396,7 @@ private:
     std::string towerExtraThrowaway_;
     std::vector<std::string> towerThrowawayBackup_;
     bool dispatchingTask_ = false;
+    uint64_t autoResumeAtTick_ = 0;
     uint64_t taskDiagnosticStart_ = 0;
     bool taskBuildStarted_ = false;
     uint64_t taskPlacementRevision_ = 0;

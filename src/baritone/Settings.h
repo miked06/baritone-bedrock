@@ -327,7 +327,8 @@ struct Color {
     X(bool, hudShowFps, false, "HUD: show frames per second") \
     X(bool, hudShowDimension, false, "HUD: show the dimension name") \
     X(bool, hudShowHealthFood, false, "HUD: show health and food level") \
-    X(bool, structureFinder, true, "Announce structures found while exploring and save waypoints")
+    X(bool, structureFinder, true, "Announce structures found while exploring and save waypoints") \
+    X(bool, autoResumeTasks, false, "Automatically resume a recovered paused task queue a few seconds after entering its world (blocked/failed tasks still need #task retry)") \
 
 struct Settings {
 #define BARITONE_SETTING_FIELD(type, name, def, desc) type name = def;
