@@ -3465,6 +3465,15 @@ TEST(automatic_restock_preserves_and_resumes_the_interrupted_builder_session) {
     CHECK(player.externalSlots[0].stack.count==3&&!player.containerOpen());
     bot.cancelEverything(); CHECK(!bot.autoRestockEnabled());
 
+    // Trip ceiling: with zero trips allowed the builder stays paused and off.
+    Settings::get().buildAutoSupplyMaxTrips=0;
+    player.inventory={}; player.externalSlots[0].stack={};
+    bot.builder().build("Capped build",std::make_shared<FillSchematic>(BlockPos{1,1,1},DesiredBlock::block("minecraft:stone")),{2,1,2},false,false);
+    bot.autoRestock(true,"supplies");
+    for(int tick=0;tick<100&&bot.autoRestockEnabled();++tick)bot.tick(world.snapshot());
+    CHECK(!bot.autoRestockEnabled()&&bot.builder().isActive()&&bot.builder().isPaused());
+    Settings::get().buildAutoSupplyMaxTrips=16;
+
     player.inventory={}; player.externalSlots[0].stack={};
     bot.builder().build("Empty supplies",std::make_shared<FillSchematic>(BlockPos{1,1,1},DesiredBlock::block("minecraft:stone")),{2,1,2},false,false);
     bot.autoRestock(true,"supplies");

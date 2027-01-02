@@ -145,6 +145,7 @@ struct Color {
     X(bool, elytraRefuelAtStorage, false, "Elytra: when fireworks run low, land and withdraw more from the nearest registered storage location with fireworks, then take off again") \
     X(int, elytraRefuelMaxStops, 3, "Elytra: maximum refuel stops per flight") \
     X(int, elytraRefuelAmount, 64, "Elytra: fireworks to withdraw at each refuel stop") \
+    X(int, buildAutoSupplyMaxTrips, 16, "Build: maximum automatic restock trips per builder session (#restock auto) before pausing for good") \
     X(double, elytraMinimumAvoidance, 0.2, "Elytra: extra room kept around the player when checking lines")           \
     X(bool, renderElytraPath, true, "Render the elytra flight path")                                                  \
     X(Vec3i, buildRepeat, Vec3i(), "Build: offset to move the schematic by when it is done (0,0,0 = no repeat)")      \

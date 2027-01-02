@@ -185,6 +185,7 @@ private:
     bool autoRestock_ = false, restockWaiting_ = false;
     std::string restockSource_;
     uint64_t restockSession_ = 0;
+    int restockTrips_ = 0;
     void tickRestock();
 };
 

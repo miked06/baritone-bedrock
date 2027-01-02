@@ -145,7 +145,7 @@ void Baritone::shutdown() {
 }
 
 void Baritone::cancelEverything() {
-    autoRestock_ = restockWaiting_ = false;
+    autoRestock_ = restockWaiting_ = false; restockTrips_ = 0;
     pause_.setPaused(false);
     control_.cancelEverything();
     pathing_.cancelEverything();
@@ -173,17 +173,24 @@ void Baritone::tick(std::shared_ptr<const WorldSnapshot> world) {
 
 void Baritone::autoRestock(bool enabled, std::string source) {
     if (enabled && !source.empty() && !storage_.locations().contains(source)) throw std::invalid_argument("Unknown supply location");
-    autoRestock_ = enabled; restockSource_ = std::move(source);
+    autoRestock_ = enabled; restockSource_ = std::move(source); restockTrips_ = 0;
 }
 void Baritone::tickRestock() {
     if (pause_.paused()) return;
     if (restockWaiting_) {
         if (logistics_.isActive()) return;
         restockWaiting_ = false;
-        if (!logistics_.succeeded()) { autoRestock_ = false; logDirect("Automatic builder restocking stopped: " + logistics_.failure(), true); return; }
+        if (!logistics_.succeeded()) { autoRestock_ = false; restockTrips_ = 0; logDirect("Automatic builder restocking stopped: " + logistics_.failure(), true); return; }
         if (builder_.isActive() && builder_.session() == restockSession_) builder_.resume();
     }
     if (!autoRestock_ || !builder_.isActive() || !builder_.isPaused() || builder_.missingMaterials().empty() || logistics_.isActive()) return;
+    if (builder_.session() != restockSession_) restockTrips_ = 0;
+    const int maxTrips = Settings::get().buildAutoSupplyMaxTrips;
+    if (maxTrips >= 0 && restockTrips_ >= maxTrips) {
+        autoRestock_ = false; restockTrips_ = 0;
+        logDirect(std::format("Automatic builder restocking stopped after {} trips (buildAutoSupplyMaxTrips); builder stays paused — use #resume or raise the limit", maxTrips), true);
+        return;
+    }
     int free = 0;
     for (int slot = 0; slot < 36; ++slot) if (player_.hotbar(slot).empty()) ++free;
     if (!free) { autoRestock_ = false; logDirect("Builder restocking needs an empty inventory slot", true); return; }
@@ -197,8 +204,8 @@ void Baritone::tickRestock() {
         if (--free == 0) break;
     }
     try {
-        logistics_.start(std::move(batch), restockSource_); restockSession_ = builder_.session(); restockWaiting_ = true;
-    } catch (const std::exception& e) { autoRestock_ = false; logDirect(e.what(), true); }
+        logistics_.start(std::move(batch), restockSource_); restockSession_ = builder_.session(); restockWaiting_ = true; ++restockTrips_;
+    } catch (const std::exception& e) { autoRestock_ = false; restockTrips_ = 0; logDirect(e.what(), true); }
 }
 
 }  // namespace baritone
