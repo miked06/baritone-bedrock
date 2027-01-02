@@ -383,7 +383,9 @@ void Bot::bindWorldPlayer(sdk::LocalPlayer* player) {
     baritone_->selections().clear();
     quarryStorage_.clear();
     baritone_->survival().resetWorld();
+    saveHistory();
     baritone_->history().clear();
+    historyFile_.clear(); historySavedCount_ = 0;
     schematics_.clear();
     placements_.clear();
     placementsFile_.clear();

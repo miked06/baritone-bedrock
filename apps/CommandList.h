@@ -68,7 +68,7 @@ inline constexpr std::array<PanelCommand, 152> panelCommands{{
     {"hex", "hex <block|legacy|region> [size] [dx dy dz]", "Dev: dump an object's memory"},
     {"hexat", "hexat <hex address> [size]", "Dev: dump memory at an address (read-only)"},
     {"highlight", "highlight <block...> | clear | list", "Outline the chosen block types through walls within highlightBlocksRadius, ores in their drop color"},
-    {"history", "history <list|undo [count]|clear>", "Inspect observed bot block changes and conditionally restore supported placements/removals"},
+    {"history", "history <list|undo [count]|clear>", "Inspect persistent per-world bot block history and conditionally restore supported placements/removals"},
     {"home", "home", "Go home"},
     {"hub", "hub <x1> <z1> <x2> <z2> [y]", "Preview a Nether hub tunnel between two overworld points (coords are scaled 1:8), then #schematic build it in the Nether"},
     {"inv", "inv [all]", "Dev: show hotbar contents (all: entire inventory)"},

@@ -14,4 +14,5 @@ void Bot::tickHistory() {
         auto chunk = world->chunk(pos.x>>4,pos.z>>4); if (!chunk || pos.y < world->minY() || pos.y >= world->maxY()) return {};
         player_.refreshWorld(pos,0); return chunk->get(pos.x&15,pos.y,pos.z&15);
     });
+    if (history.entries().size() != historySavedCount_) saveHistory();
 }

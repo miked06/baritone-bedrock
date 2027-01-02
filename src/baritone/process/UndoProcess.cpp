@@ -38,11 +38,19 @@ std::optional<PathingCommand> UndoProcess::onTick(bool failed, bool safe) {
     auto chunk = world->chunk(entry.position.x>>4,entry.position.z>>4);
     std::optional<StateId> current;
     if (chunk && entry.position.y >= world->minY() && entry.position.y < world->maxY()) current = chunk->get(entry.position.x&15,entry.position.y,entry.position.z&15);
-    if (child_ && current == entry.before) {
+    // StateIds are session-local: after a checkpoint reload the same block
+    // state can carry a different id, so compare name+states.
+    auto sameState = [](std::optional<StateId> a, StateId b) {
+        if (!a) return false;
+        const auto& pa = BlockRegistry::get().props(*a);
+        const auto& pb = BlockRegistry::get().props(b);
+        return pa.name == pb.name && pa.states == pb.states;
+    };
+    if (child_ && sameState(current, entry.before)) {
         baritone_.builder().onLostControl(); child_ = false; baritone_.history().markUndone(entry.id); ++restored_; ++next_;
         return PathingCommand{nullptr,PathingCommandType::CancelAndSetGoal};
     }
-    const bool allowed = current == entry.after && ActionHistory::reversible(entry.before) && ActionHistory::reversible(entry.after) &&
+    const bool allowed = sameState(current, entry.after) && ActionHistory::reversible(entry.before) && ActionHistory::reversible(entry.after) &&
         (BlockRegistry::get().props(entry.before).type == BlockType::Air || BlockRegistry::get().props(entry.after).type == BlockType::Air) &&
         (!world->protection() || world->protection()->permitsModify(entry.position));
     if (!allowed) { if (child_) baritone_.builder().onLostControl(); child_ = false; ++skipped_; ++next_; return PathingCommand{nullptr,PathingCommandType::CancelAndSetGoal}; }

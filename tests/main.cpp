@@ -3413,6 +3413,29 @@ TEST(action_history_records_stable_observations_and_conditional_undo_skips_chang
     history.bind({"another world",0}); CHECK(history.entries().empty() && history.pending().empty());
 }
 
+TEST(action_history_checkpoint_roundtrips_by_world_without_session_state_ids) {
+    ActionHistory history; history.bind({"world",0}); history.intent({2,1,2},Blocks::get().stone,1);
+    StateId current = kAir; auto reader = [&](BlockPos) -> std::optional<StateId> { return current; };
+    history.observe(2,reader); current = Blocks::get().stone; history.observe(3,reader); history.observe(7,reader);
+    current = kAir; history.observe(8,reader); history.observe(11,reader);
+    CHECK(history.entries().size() == 1);
+    history.markUndone(history.entries()[0].id);
+
+    TempDir dir; const auto file = dir.path / "history.txt"; history.save(file);
+    ActionHistory restored;
+    CHECK(restored.load(file,{"world",0}));
+    const BlockPos expectedPos{2,1,2};
+    CHECK(restored.entries().size() == 1 && restored.entries()[0].position == expectedPos);
+    CHECK(restored.entries()[0].before == Blocks::get().stone && restored.entries()[0].after == kAir);
+    CHECK(restored.entries()[0].undone && restored.recent(1).empty());
+    restored.intent({4,1,4},Blocks::get().stone,20);
+    current = kAir; restored.observe(21,reader); restored.observe(24,reader); restored.observe(25,reader);
+    CHECK(restored.entries().size() == 2 && restored.entries().back().id > restored.entries()[0].id);
+    bool rejected = false;
+    try { (void)ActionHistory::decode(history.encode(),{"another world",0}); } catch (const std::exception&) { rejected = true; }
+    CHECK(rejected);
+}
+
 TEST(textured_preview_export_is_script_safe_and_keeps_transformed_states) {
     auto block = DesiredBlock::block("minecraft:oak_log"); block.states = {{"pillar_axis","x"}};
     auto source = std::make_shared<FillSchematic>(BlockPos{1,1,2},block); RotatedSchematic rotated(source,1);

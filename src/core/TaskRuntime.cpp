@@ -16,6 +16,12 @@ baritone::WorldIdentity Bot::identity() const {
 void Bot::saveTasks() {
     if (!taskCheckpoint_.empty()) taskWriter_.submit(taskCheckpoint_, tasks_.encode());
 }
+void Bot::saveHistory() {
+    if (!historyFile_.empty()) {
+        try { baritone_->history().save(historyFile_); historySavedCount_ = baritone_->history().entries().size(); }
+        catch (const std::exception& error) { chat::error(std::string("Could not save action history: ") + error.what()); }
+    }
+}
 void Bot::resumeTasks() {
     cancelAll();
     tasks_.resume(identity()); saveTasks();
@@ -247,6 +253,19 @@ void Bot::prepareTasks() {
         portalsFile_ = portalFile;
         try { portals_.load(portalFile); }
         catch (const std::exception& error) { chat::error(std::string("Could not load portal graph: ") + error.what()); }
+    }
+    const auto historyFile = worldDataPath("history");
+    if (historyFile_ != historyFile) {
+        saveHistory();
+        historyFile_ = historyFile;
+        try {
+            if (baritone_->history().load(historyFile_, identity()) && !baritone_->history().entries().empty())
+                chat::info(std::format("Recovered {} persistent history entries; #history list / undo rechecks the current world state", baritone_->history().entries().size()));
+        } catch (const std::exception& error) {
+            chat::error(std::string("Could not recover action history: ") + error.what());
+            baritone_->history().bind(identity());
+        }
+        historySavedCount_ = baritone_->history().entries().size();
     }
     const auto file = worldDataPath("tasks");
     if (taskCheckpoint_ != file) {

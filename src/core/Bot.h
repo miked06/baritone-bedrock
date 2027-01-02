@@ -127,6 +127,7 @@ public:
     void replaceWorkflow(baritone::Workflow flow) { workflow_ = std::move(flow); workflowHealthy_ = true; saveWorkflow(); }
     baritone::WorldIdentity identity() const;
     void saveTasks();
+    void saveHistory();
     void resumeTasks();
     void prepareTasks();
     baritone::RecipeBook& recipeBook() { return recipeBook_; }
@@ -390,7 +391,8 @@ private:
     void tickWorkflow();
     baritone::RecipeBook recipeBook_ = baritone::RecipeBook::vanillaBasics();
     baritone::CheckpointWriter taskWriter_;
-    std::filesystem::path taskCheckpoint_;
+    std::filesystem::path taskCheckpoint_, historyFile_;
+    std::size_t historySavedCount_ = 0;
     std::filesystem::path settingsWorldFile_;
     bool settingsPerWorld_ = false;
     std::string towerExtraThrowaway_;

@@ -912,15 +912,15 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         });
         chat::info("Exporting the transformed preview in the background");
     }});
-    manager.add({{"history"}, "history <list|undo [count]|clear>", "Inspect observed bot block changes and conditionally restore supported placements/removals", [&bot](const Args& args) {
+    manager.add({{"history"}, "history <list|undo [count]|clear>", "Inspect persistent per-world bot block history and conditionally restore supported placements/removals", [&bot](const Args& args) {
         auto& history = bot.baritone().history();
         if (args.empty() || (args.size() == 1 && args[0] == "list")) {
             const auto& entries = history.entries(); const auto first = entries.size() > 16 ? entries.size() - 16 : 0;
             for (std::size_t i = first; i < entries.size(); ++i) { const auto& e = entries[i]; chat::info(std::format("{} at {}: {} -> {}{}", e.id,e.position,baritone::BlockRegistry::get().props(e.before).name,baritone::BlockRegistry::get().props(e.after).name,e.undone ? " (restored)" : "")); }
             if (!history.pending().empty()) chat::info("Recent actions are still being checked against the world");
-            chat::info("Session history: observations following bot actions; unrelated changes can coincide. Undo supports plain block placements/removals and skips changed, unloaded or protected cells"); return;
+            chat::info("Persistent per-world history: observations following bot actions; unrelated changes can coincide. Undo supports plain block placements/removals and skips changed, unloaded or protected cells"); return;
         }
-        if (args.size() == 1 && args[0] == "clear") { bot.cancelAll(); history.clear(); return; }
+        if (args.size() == 1 && args[0] == "clear") { bot.cancelAll(); history.clear(); bot.saveHistory(); return; }
         if ((args.size() == 1 || args.size() == 2) && args[0] == "undo") {
             if (!bot.player().valid()) throw CommandError("Enter a world first");
             const int count = args.size() == 2 ? parseInt(args[1], "recent change count") : 1;
